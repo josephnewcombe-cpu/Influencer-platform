@@ -28,6 +28,8 @@ class Recipe(BaseModel):
     light_clip_id: uuid.UUID | None = None
 
     hook_text: str = ""  # on-screen text
+    # How the hook is drawn. Kept the same across a test so style is never what differs.
+    text_style: Literal["classic", "label", "shade"] = "classic"
     caption: str = ""
 
     # Cosmetic tweaks allowed only on re-rolls (mirror, crop, font).

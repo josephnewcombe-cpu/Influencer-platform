@@ -29,16 +29,65 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   return data as T
 }
 
-// Upload a file to a signed URL with progress (Cloud Storage resumable uploads replace this in prod).
-export function upload(url: string, file: File, onProgress: (pct: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open('PUT', new URL(url).pathname + new URL(url).search)
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100))
-    xhr.onload = () => (xhr.status < 300 ? resolve() : reject(new Error('Upload failed')))
-    xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'))
-    xhr.send(file)
-  })
+// Resumable upload in chunks, speaking Cloud Storage's resumable protocol (the dev server
+// mimics it). If the connection drops, it waits, asks the server how much arrived, and carries
+// on from there, so a clip never restarts from zero.
+const CHUNK = Number(localStorage.getItem('ctp.chunk')) || 4 * 1024 * 1024
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function received(res: Response, total: number): number | null {
+  if (res.status === 200 || res.status === 201 || res.status === 204) return total
+  if (res.status === 308) {
+    const m = /bytes=0-(\d+)/.exec(res.headers.get('Range') ?? '')
+    return m ? Number(m[1]) + 1 : 0
+  }
+  return null
+}
+
+export async function upload(
+  url: string,
+  file: File,
+  onProgress: (pct: number) => void,
+  onWaiting: (waiting: boolean) => void = () => {},
+): Promise<void> {
+  const target = new URL(url, window.location.origin)
+  const path = target.origin === window.location.origin || target.hostname === 'localhost' ? target.pathname + target.search : url
+  const total = file.size
+  let offset = 0
+  let failures = 0
+  while (offset < total) {
+    try {
+      const end = Math.min(offset + CHUNK, total)
+      const res = await fetch(path, {
+        method: 'PUT',
+        headers: { 'Content-Range': `bytes ${offset}-${end - 1}/${total}` },
+        body: file.slice(offset, end),
+      })
+      const got = received(res, total)
+      if (got === null) {
+        if (res.status === 403) throw new ApiError(403, 'This upload link expired. Choose the clip again.')
+        if (res.status === 413) throw new ApiError(413, 'That clip is too large.')
+        throw new Error(`upload ${res.status}`)
+      }
+      offset = got
+      failures = 0
+      onWaiting(false)
+      onProgress(Math.round((offset / total) * 100))
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+      failures += 1
+      if (failures > 8) throw new Error('The upload keeps failing. Check your connection and try again.')
+      onWaiting(true)
+      if (!navigator.onLine) await new Promise((r) => window.addEventListener('online', r, { once: true }))
+      await sleep(Math.min(30000, 500 * 2 ** failures))
+      try {
+        const res = await fetch(path, { method: 'PUT', headers: { 'Content-Range': `bytes */${total}` } })
+        offset = received(res, total) ?? offset
+      } catch {
+        /* still offline: loop and try again */
+      }
+    }
+  }
 }
 
 export type Me = {
@@ -61,12 +110,33 @@ export type Brief = { id: string; concept_id: string; format: string; mode: stri
 export type Variant = {
   id: string
   kind: string
-  recipe: { hook_text: string; caption: string }
+  recipe: { hook_text: string; caption: string; text_style?: string }
   render_path: string | null
   approved_at: string | null
   preview_url: string | null
   publish: null | { scheduled_for: string; status: string; as_trial: boolean; error: string | null }
 }
-export type TestT = { id: string; status: string; paused_reason: string | null; round_number: number; variants: Variant[] }
+export type TestT = {
+  id: string
+  concept_id: string
+  status: string
+  paused_reason: string | null
+  round_number: number
+  text_style: string | null
+  verdict: null | { call: string; confidence: string; explanation: string | null }
+  variants: Variant[]
+}
+export type Hypothesis = {
+  id: string
+  label: string
+  source: 'onboarding' | 'comments'
+  status: 'possible' | 'confirmed' | 'dropped'
+  support_score: number
+  comment_posts: number
+  comment_count: number
+  tests_won: number
+  tests_flat: number
+}
+export type PlaybookItem = { id: string; element_type: string; label: string; outcome: string; finding: string; tests: number }
 export type Alert = { id: string; kind: string; message: string; context: Record<string, string> }
 export type VerdictT = { id: string; test_id: string; call: string; confidence: string; explanation: string | null }

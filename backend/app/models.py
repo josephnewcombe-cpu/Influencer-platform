@@ -421,14 +421,22 @@ class Verdict(Base):
 
 class PlaybookEntry(Base):
     __tablename__ = "playbook_entry"
+    __table_args__ = (UniqueConstraint("creator_id", "element_type", "key", "outcome", name="uq_playbook_entry_key"),)
 
     id: Mapped[uuid.UUID] = _uuid()
     creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"))
     finding: Mapped[str] = mapped_column(Text)
-    element_type: Mapped[str] = mapped_column(String(32))
+    element_type: Mapped[str] = mapped_column(String(32))  # hook, opener, ending, clip, concept, audience
+    # Normalised element description; a repeat finding updates the same entry.
+    key: Mapped[str] = mapped_column(String(300), default="")
+    label: Mapped[str] = mapped_column(Text, default="")
+    outcome: Mapped[str] = mapped_column(String(16), default="works")  # works, avoid, spent
     supporting_test_ids: Mapped[list] = mapped_column(JSONType, default=list)
     strength: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class Alert(Base):

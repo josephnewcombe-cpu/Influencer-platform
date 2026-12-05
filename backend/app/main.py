@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,6 +9,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import routes
 from app.config import get_settings
+from app.integrations.gemini import ModelError
+
+log = logging.getLogger(__name__)
 
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 
@@ -29,6 +33,11 @@ def create_app() -> FastAPI:
     # Meta redirects the browser here, so these live outside /api too.
     app.add_api_route("/auth/meta/callback", routes.meta_callback)
     app.add_api_route("/auth/meta/fake-dialog", routes.fake_dialog)
+
+    @app.exception_handler(ModelError)
+    async def model_unavailable(_: Request, exc: ModelError):
+        log.error("model call failed: %s", exc)
+        return JSONResponse({"detail": "The writing assistant is busy. Try again in a moment."}, status_code=502)
 
     if WEB_DIST.exists():
         app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")

@@ -7,6 +7,7 @@ Unified Login doubles as app sign-in later, with a session cookie replacing the 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import secrets
 import statistics
 import uuid
@@ -37,7 +38,9 @@ from app.models import (
     Creator,
     Goal,
     HypothesisSource,
+    HypothesisStatus,
     IgAccount,
+    PlaybookEntry,
     Post,
     PublishAttempt,
     Slot,
@@ -45,11 +48,14 @@ from app.models import (
     Variant,
     Verdict,
 )
-from app.services import accounts, builder, publisher, verdicts
+from app.services import accounts, audience, backtest, builder, publisher, verdicts
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
 router = APIRouter()
+
+MAX_CLIP_BYTES = 2 * 1024**3
+UPLOAD_LINK_TTL_S = 6 * 3600
 
 
 # --- Dependencies -----------------------------------------------------------------------
@@ -131,6 +137,10 @@ class BriefIn(BaseModel):
 class ApproveIn(BaseModel):
     caption: str | None = None
     hook_text: str | None = None
+
+
+class TextStyleIn(BaseModel):
+    style: str
 
 
 class ScheduleIn(BaseModel):
@@ -229,7 +239,57 @@ def set_hypotheses(
 @router.get("/me/hypotheses")
 def list_hypotheses(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     rows = session.scalars(select(AudienceHypothesis).where(AudienceHypothesis.creator_id == creator.id))
-    return [_row(h, "id", "label", "source", "status", "support_score") for h in rows]
+    out = []
+    for h in rows:
+        ev = h.evidence or {}
+        c = ev.get("comments") or {}
+        tests = ev.get("tests") or {}
+        out.append(
+            {
+                **_row(h, "id", "label", "source", "status", "support_score"),
+                "comment_posts": c.get("posts", 0),
+                "comment_count": c.get("comments", 0),
+                "comment_group": c.get("group_label"),
+                "tests_won": sum(1 for d in tests.values() if d > 0),
+                "tests_flat": sum(1 for d in tests.values() if d < 0),
+            }
+        )
+    out.sort(key=lambda r: (r["status"] == "dropped", -r["support_score"]))
+    return out
+
+
+@router.post("/me/hypotheses/refresh")
+def refresh_hypotheses(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Re-read recent comments for audience signals now, instead of waiting for the background run."""
+    found = audience.detect_audiences(session, creator, get_model_client())
+    session.commit()
+    return {"updated": len(found)}
+
+
+@router.post("/hypotheses/{hypothesis_id}/drop", status_code=204)
+def drop_hypothesis(
+    hypothesis_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    h = session.get(AudienceHypothesis, hypothesis_id)
+    if h is None or h.creator_id != creator.id:
+        raise HTTPException(404)
+    h.status = HypothesisStatus.DROPPED
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.get("/me/playbook")
+def my_playbook(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    rows = session.scalars(
+        select(PlaybookEntry).where(PlaybookEntry.creator_id == creator.id).order_by(PlaybookEntry.strength.desc())
+    )
+    return [
+        {
+            **_row(p, "id", "element_type", "label", "outcome", "finding", "strength"),
+            "tests": len(p.supporting_test_ids),
+        }
+        for p in rows
+    ]
 
 
 # --- Instagram connection -------------------------------------------------------------------
@@ -276,14 +336,16 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
     metric = LEAD_METRIC_FOR_GOAL[creator.goal]
     acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == creator.id)))
     rows = []
-    for post in session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids))):
+    # The audit covers what the creator posted on their own, not this product's test variants.
+    for post in session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))):
         val, reach = _value(metric, _snapshot(session, post), post)
         if val is not None:
             rows.append((post, val, reach))
     if not rows:
         return {"status": "waiting", "message": "Still reading your reels. Check back in a few minutes."}
-    baseline = build_baseline([v for _, v, _ in rows])
-    top = boost_candidates([(str(p.id), v, r) for p, v, r in rows], baseline)
+    t = verdicts.get_thresholds()
+    baseline = build_baseline([v for _, v, _ in rows], t=t)
+    top = boost_candidates([(str(p.id), v, r) for p, v, r in rows], baseline, t=t)
     by_id = {str(p.id): p for p, _, _ in rows}
     return {
         "status": "ready",
@@ -375,20 +437,64 @@ def start_clip_upload(
     clip = Clip(slot_id=slot.id, storage_path=key)
     session.add(clip)
     session.commit()
-    return {"clip_id": str(clip.id), "upload_url": get_storage().upload_url(key)}
+    return {"clip_id": str(clip.id), "upload_url": get_storage().upload_url(key, UPLOAD_LINK_TTL_S)}
 
 
-@router.put("/media/upload/{key:path}", status_code=204)
+_CONTENT_RANGE = re.compile(r"^bytes (?:(\d+)-(\d+)|\*)/(\d+)$")
+
+
+def _resume_response(received: int) -> Response:
+    """308 with the bytes held so far, as Cloud Storage answers an unfinished resumable upload."""
+    headers = {"Range": f"bytes=0-{received - 1}"} if received else {}
+    return Response(status_code=308, headers=headers)
+
+
+@router.put("/media/upload/{key:path}")
 async def upload_media(key: str, exp: int, sig: str, request: Request):
-    """Dev stand-in for a Cloud Storage resumable upload URL."""
+    """Dev stand-in for a Cloud Storage resumable upload URL, speaking the same protocol.
+
+    The phone sends the file in chunks with Content-Range. After a dropped connection it asks
+    how much arrived ("bytes */total") and carries on from there, so a clip never restarts.
+    """
     storage = get_storage()
     if not storage.verify(key, exp, sig):
         raise HTTPException(403, "Upload link expired.")
     path = storage.path_for(key)
-    with path.open("wb") as f:
+    part = path.with_name(path.name + ".part")
+    header = request.headers.get("content-range")
+
+    if header is None:  # one-shot upload
+        with part.open("wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        part.replace(path)
+        return Response(status_code=204)
+
+    m = _CONTENT_RANGE.match(header.strip())
+    if not m:
+        raise HTTPException(400, "Bad Content-Range.")
+    total = int(m.group(3))
+    if total > MAX_CLIP_BYTES:
+        raise HTTPException(413, "That clip is too large.")
+    if path.exists():
+        return Response(status_code=204)  # already complete
+    received = part.stat().st_size if part.exists() else 0
+    if m.group(1) is None:  # status query
+        return _resume_response(received)
+    start = int(m.group(1))
+    if start != received:  # out of step: tell the client where to resume
+        return _resume_response(received)
+    with part.open("ab") as f:
         async for chunk in request.stream():
             f.write(chunk)
-    return Response(status_code=204)
+    received = part.stat().st_size
+    if received > total:
+        part.unlink()
+        raise HTTPException(400, "Upload did not match its stated size; start again.")
+    if received == total:
+        part.replace(path)
+        return Response(status_code=204)
+    return _resume_response(received)
 
 
 @router.get("/media/file/{key:path}")
@@ -427,7 +533,17 @@ def complete_clip(
 def _test_out(session: Session, test: Test) -> dict:
     out = _row(test, "id", "concept_id", "brief_id", "lead_metric", "round_number", "status", "paused_reason")
     out["variants"] = []
-    for v in session.scalars(select(Variant).where(Variant.test_id == test.id).order_by(Variant.created_at)):
+    verdict = session.scalar(
+        select(Verdict)
+        .where(Verdict.test_id == test.id, Verdict.released_at.is_not(None))
+        .order_by(Verdict.released_at.desc())
+    )
+    out["verdict"] = verdict and _row(verdict, "id", "call", "confidence", "explanation")
+    out["text_style"] = None
+    for v in session.scalars(
+        select(Variant).where(Variant.test_id == test.id).order_by(Variant.created_at, Variant.id)
+    ):
+        out["text_style"] = out["text_style"] or v.recipe.get("text_style", "classic")
         attempt = session.scalar(
             select(PublishAttempt)
             .where(PublishAttempt.variant_id == v.id)
@@ -479,6 +595,61 @@ def approve(
     if needs_render:
         jobs.defer("render_variant", variant_id=str(v.id))
     return _row(v, "id", "approved_at", "recipe")
+
+
+@router.patch("/variants/{variant_id}")
+def edit_variant(
+    variant_id: uuid.UUID,
+    body: ApproveIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """Change a variant's wording before approving it. A new hook is rendered again."""
+    v = _owned(session, Variant, variant_id, creator)
+    test = session.get(Test, v.test_id)
+    if test.status.value != "building":
+        raise HTTPException(400, "This test is already scheduled.")
+    needs_render = body.hook_text is not None and body.hook_text.strip() != v.recipe.get("hook_text")
+    if body.hook_text is not None and not body.hook_text.strip():
+        raise HTTPException(400, "The hook can't be empty.")
+    builder.approve_variant(
+        session, v, caption=body.caption, hook_text=body.hook_text.strip() if body.hook_text is not None else None
+    )
+    v.approved_at = None
+    session.commit()
+    if needs_render:
+        jobs.defer("render_variant", variant_id=str(v.id))
+    return _test_out(session, test)
+
+
+@router.post("/tests/{test_id}/approve-all")
+def approve_all(
+    test_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    test = _owned(session, Test, test_id, creator)
+    builder.approve_all(session, test)
+    session.commit()
+    return _test_out(session, test)
+
+
+@router.post("/tests/{test_id}/text-style")
+def set_text_style(
+    test_id: uuid.UUID,
+    body: TextStyleIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    test = _owned(session, Test, test_id, creator)
+    try:
+        changed = builder.set_text_style(session, test, body.style)
+    except builder.BuildError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    for v in changed:
+        v.approved_at = None  # the creator has not seen the new look yet
+    session.commit()
+    for v in changed:
+        jobs.defer("render_variant", variant_id=str(v.id))
+    return _test_out(session, test)
 
 
 @router.post("/tests/{test_id}/schedule")
@@ -594,3 +765,12 @@ def review_release(
     verdicts.release_verdict(session, v, body.reviewer, body.explanation)
     session.commit()
     return _row(v, "id", "call", "released_at", "reviewed_by")
+
+
+@router.get("/review/creators/{creator_id}/backtest")
+def review_backtest(creator_id: uuid.UUID, _: str = Depends(require_reviewer), session: Session = Depends(get_session)):
+    """Replay the verdict rules over a creator's history, and sweep the thresholds."""
+    creator = session.get(Creator, creator_id)
+    if creator is None:
+        raise HTTPException(404)
+    return backtest.report(session, creator)

@@ -91,6 +91,9 @@ def test_schedule_matched_times_across_days():
 # --- verdict engine ---
 
 
+HISTORY = [0.010, 0.012, 0.011, 0.009, 0.010, 0.013, 0.011, 0.010, 0.012, 0.011] * 2
+
+
 def _results(values, reach=1000, elements=None):
     return [
         v.VariantResult(f"v{i}", (elements or (lambda i: {"hook": f"h{i}"}))(i), reach, val)
@@ -105,8 +108,8 @@ def test_lead_value_rates():
 
 
 def test_clear_winner():
-    base = v.build_baseline([0.010, 0.012, 0.011, 0.009, 0.010, 0.013, 0.011])
-    res = v.decide(_results([0.010, 0.011, 0.012, 0.010, 0.030, 0.011]), base)
+    base = v.build_baseline(HISTORY)
+    res = v.decide(_results([0.010, 0.011, 0.012, 0.010, 0.030, 0.011], reach=4000), base)
     assert res.call is VerdictCall.WINNER
     assert res.winner_variant_id == "v4"
     assert res.confidence in (Confidence.MEDIUM, Confidence.HIGH)
@@ -135,10 +138,10 @@ def test_element_effect_can_win_without_single_standout():
     combos = [("a", "x"), ("a", "y"), ("b", "x"), ("b", "y"), ("c", "x"), ("c", "y")]
     vals = [0.020, 0.021, 0.010, 0.011, 0.010, 0.0105]
     results = [
-        v.VariantResult(f"v{i}", {"opener": o, "ending": e}, 1000, val)
+        v.VariantResult(f"v{i}", {"opener": o, "ending": e}, 6000, val)
         for i, ((o, e), val) in enumerate(zip(combos, vals, strict=True))
     ]
-    base = v.build_baseline([0.010, 0.011, 0.012, 0.010, 0.009, 0.011], [[0.010, 0.012], [0.011, 0.0105]])
+    base = v.build_baseline(HISTORY, [[0.010, 0.012], [0.011, 0.0105]])
     res = v.decide(results, base)
     assert res.call is VerdictCall.WINNER
     top = res.winning_elements[0]
@@ -168,3 +171,47 @@ def test_boost_candidates_ranked_and_capped():
     ]
     out = v.boost_candidates(posts, base)
     assert [p["post_id"] for p in out] == ["p1", "p5", "p6"]
+
+
+def test_low_reach_fluke_is_not_a_winner():
+    # 6 shares from 300 people looks like double the usual 1%, but counting noise alone explains it.
+    base = v.build_baseline(HISTORY)
+    res = v.decide(_results([0.010, 0.010, 0.0133, 0.010, 0.020, 0.0067], reach=300), base)
+    assert res.call is VerdictCall.KEEP_TESTING
+    # The same rates at ten times the reach are a real difference.
+    assert v.decide(_results([0.010, 0.010, 0.0133, 0.010, 0.020, 0.0067], reach=6000), base).call is VerdictCall.WINNER
+
+
+def test_margin_grows_with_variants_and_thin_history():
+    t = v.Thresholds()
+    assert t.margin(12) > t.margin(6) > t.margin(1)
+    assert t.margin(6, n_history=8) > t.margin(6, n_history=50) > t.margin(6)
+    assert v.Thresholds.from_overrides({"min_reach": 150}).min_reach == 150
+    assert v.Thresholds(win_margin=1.0).margin(6) == 1.0
+
+
+def test_sampling_noise():
+    assert v.sampling_noise(0.01, 300) == pytest.approx(0.00574, abs=1e-4)
+    assert v.sampling_noise(0.01, 3000) < v.sampling_noise(0.01, 300)
+
+
+def test_rules_rarely_crown_a_winner_when_nothing_differs():
+    from app.domain.backtest import simulate_false_winner_rate as sim
+
+    assert sim(n_variants=6, reach=800, trials=300, seed=1)["winner_rate"] < 0.2
+    assert sim(n_variants=6, reach=3000, trials=150, seed=1, lift=3.0)["correct_winner_rate"] > 0.8
+
+
+def test_replay_scores_each_post_against_only_what_came_before():
+    from datetime import UTC, datetime, timedelta
+
+    from app.domain.backtest import Point, replay_history, sweep
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    values = [0.010, 0.011, 0.009, 0.012, 0.010, 0.011, 0.010, 0.040, 0.011, 0.010]
+    points = [Point(f"p{i}", t0 + timedelta(days=i), val, 3000) for i, val in enumerate(values)]
+    replay = replay_history(points)
+    assert [r["read"] for r in replay[:5]] == [False] * 5  # not enough history yet
+    assert [r["post_id"] for r in replay if r["stand_out"]] == ["p7"]
+    rows = sweep(points, min_reaches=(300, 5000), rates=(0.05,))
+    assert rows[0]["stand_outs"] == 1 and rows[1]["read"] == 0

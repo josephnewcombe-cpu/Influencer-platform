@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
@@ -18,10 +18,10 @@ from app.domain.tags import VOCABULARY, VOCABULARY_VERSION, validate_tags
 from app.models import ModelCall
 
 PROMPT_VERSIONS = {
-    "brief": "brief-v1",
+    "brief": "brief-v2",
     "copy": "copy-v1",
     "tag": f"tag-v1-vocab{VOCABULARY_VERSION}",
-    "comment_groups": "comments-v1",
+    "comment_groups": "comments-v2",
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v1",
 }
@@ -33,17 +33,26 @@ class ModelResult:
     provider: str
     model: str
     cost_usd: float | None = None
+    usage: dict = field(default_factory=dict)  # token counts, when the provider reports them
 
 
 class ModelClient(Protocol):
     provider: str
 
     def write_brief(
-        self, *, concept: str, goal: str, mode: str, fmt: str, hypotheses: list[str], playbook: list[str]
+        self,
+        *,
+        concept: str,
+        goal: str,
+        mode: str,
+        fmt: str,
+        hypotheses: list[str],
+        playbook: list[str],
+        winner: dict | None = None,
     ) -> ModelResult: ...
     def draft_copy(self, *, concept: str, past_captions: list[str], n: int) -> ModelResult: ...
     def tag_video(self, *, video_path: str, caption: str) -> ModelResult: ...
-    def group_comments(self, *, comments: list[str]) -> ModelResult: ...
+    def group_comments(self, *, comments: list[str], hypotheses: list[str] = ()) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str) -> ModelResult: ...
 
@@ -69,7 +78,7 @@ def logged_call(
         model=result.model,
         prompt_version=PROMPT_VERSIONS[purpose],
         input_refs=input_refs,
-        output={"output": result.output},
+        output={"output": result.output, "usage": result.usage},
         cost_usd=result.cost_usd,
         latency_ms=int((time.monotonic() - started) * 1000),
         test_id=test_id,
@@ -88,8 +97,23 @@ class FakeModelClient:
     def _r(self, out) -> ModelResult:
         return ModelResult(out, self.provider, self.model, 0.0)
 
-    def write_brief(self, *, concept, goal, mode, fmt, hypotheses, playbook):
+    def write_brief(self, *, concept, goal, mode, fmt, hypotheses, playbook, winner=None):
         audience = hypotheses[0] if hypotheses else "your viewer"
+        if mode == "stretch" and winner and fmt == "light":
+            hook = winner.get("hook") or concept
+            return self._r(
+                {
+                    "slots": [
+                        {
+                            "kind": "light_clip",
+                            "position": 0,
+                            "instruction": f"Film a new 5-10 second take on '{concept}', staying close to what won: "
+                            f"\u201c{hook}\u201d. Change only the opening shot.",
+                        }
+                    ],
+                    "hooks": [hook, f"{hook} (here's why)", f"Still true: {hook}"],
+                }
+            )
         if fmt == "light":
             return self._r(
                 {
@@ -147,12 +171,26 @@ class FakeModelClient:
             h //= 7
         return self._r(validate_tags(tags))
 
-    def group_comments(self, *, comments):
+    def group_comments(self, *, comments, hypotheses=()):
+        family = ("toddler", "my son", "my daughter", "my kid", "my child", "my little")
         groups: dict[str, list[int]] = {}
         for i, c in enumerate(comments):
-            key = "questions" if "?" in c else "personal stories" if " my " in f" {c.lower()} " else "other"
-            groups.setdefault(key, []).append(i)
-        return self._r([{"label": k, "comment_indexes": v} for k, v in groups.items()])
+            low = c.lower()
+            if any(k in low for k in family):
+                groups.setdefault("parents describing their own child", []).append(i)
+            elif "?" in c:
+                groups.setdefault("people asking how to do it", []).append(i)
+        out = []
+        for label, idx in groups.items():
+            text = (label + " " + " ".join(comments[i] for i in idx)).lower()
+            match = None
+            for h_i, h in enumerate(hypotheses):
+                stems = {w[:6] for w in h.lower().split() if len(w) >= 6}
+                if any(stem in text for stem in stems):
+                    match = h_i
+                    break
+            out.append({"label": label, "comment_indexes": idx, "hypothesis_index": match})
+        return self._r(out)
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())
@@ -163,24 +201,12 @@ class FakeModelClient:
         )
 
 
-class GeminiModelClient:
-    """Placeholder until a Gemini API key is available (paid tier, so data isn't used for training)."""
-
-    provider = "gemini"
-
-    def __init__(self, api_key: str):
-        if not api_key:
-            raise RuntimeError("CTP_GEMINI_API_KEY is not set")
-        self.api_key = api_key
-
-    def __getattr__(self, name):
-        raise NotImplementedError(f"Gemini {name} is not wired up yet")
-
-
 def get_model_client() -> ModelClient:
     from app.config import get_settings
 
     s = get_settings()
     if s.model_mode == "fake":
         return FakeModelClient()
-    return GeminiModelClient(s.gemini_api_key)
+    from app.integrations.gemini import GeminiModelClient
+
+    return GeminiModelClient(s.gemini_api_key, s.gemini_model)

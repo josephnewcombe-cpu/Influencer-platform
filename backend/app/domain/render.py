@@ -6,6 +6,7 @@ Instagram reels: MP4, H.264 video, AAC audio, 23-60 fps, at most 1920 px wide,
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import subprocess
@@ -72,6 +73,34 @@ def clip_problems(p: ProbeResult, min_s: float = 1.0) -> list[str]:
     return problems
 
 
+# On-screen text styles, modelled on the looks creators pick in the Instagram app. Burned-in
+# text cannot use Instagram's own fonts, so these use Inter (bundled in the worker image).
+TEXT_STYLES: dict[str, str] = {
+    # bold white with a dark outline, no background
+    "classic": "fontcolor=white:borderw=5:bordercolor=black@0.85:shadowcolor=black@0.4:shadowx=0:shadowy=3",
+    # dark text on a white label
+    "label": "fontcolor=black:box=1:boxcolor=white@0.96:boxborderw=26",
+    # white text on a translucent dark panel
+    "shade": "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=26",
+}
+DEFAULT_TEXT_STYLE = "classic"
+
+
+@functools.cache
+def _font_file() -> str | None:
+    try:
+        out = subprocess.run(["fc-match", "-f", "%{file}", "Inter:bold"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip() or None
+
+
+@functools.cache
+def _supports_text_align() -> bool:
+    out = subprocess.run([ffmpeg_bin(), "-hide_banner", "-h", "filter=drawtext"], capture_output=True, text=True)
+    return "text_align" in out.stdout
+
+
 HOOK_CHARS_PER_LINE = 22
 HOOK_MAX_LINES = 4
 
@@ -90,6 +119,7 @@ def build_command(
     output: str | Path,
     hook_text: str = "",
     hook_seconds: float = 3.0,
+    text_style: str = DEFAULT_TEXT_STYLE,
     input_has_audio: Sequence[bool] | None = None,
     input_durations: Sequence[float] | None = None,
     font_file: str | None = None,
@@ -131,11 +161,14 @@ def build_command(
         # textfile avoids drawtext escaping rules and keeps the line breaks from wrap_hook.
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as hook_file:
             hook_file.write(wrap_hook(hook_text))
+        font_file = font_file or _font_file()
         font = f"fontfile='{font_file}':" if font_file else ""
+        align = "text_align=center:" if _supports_text_align() else ""
+        look = TEXT_STYLES.get(text_style, TEXT_STYLES[DEFAULT_TEXT_STYLE])
+        # y=20% keeps the text clear of Instagram's own controls at the top of a reel.
         parts.append(
-            f"[vc]drawtext={font}textfile='{hook_file.name}':fontcolor=white:fontsize=64:line_spacing=14:"
-            f"box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=h*0.16:"
-            f"enable='lt(t,{hook_seconds})'[vout]"
+            f"[vc]drawtext={font}{align}textfile='{hook_file.name}':fontsize=66:line_spacing=16:{look}:"
+            f"x=(w-text_w)/2:y=h*0.20:enable='lt(t,{hook_seconds})'[vout]"
         )
         vlabel = "[vout]"
     else:

@@ -18,6 +18,16 @@ from app.integrations.instagram.client import (
     TrialFollowerRequirement,
 )
 
+SAMPLE_COMMENTS = [
+    [
+        "I'm on week three of this and still so slow, glad it's not just me",
+        "love this \U0001f64c",
+        "What shoes are those?",
+    ],
+    ["Started at 41 and felt silly next to the club runners. This helped", "How many days a week do you run?"],
+    ["My first 5k took me 44 minutes and I cried at the finish", "so true", "Do you stretch before or after?"],
+]
+
 
 @dataclass
 class FakeAccount:
@@ -65,6 +75,12 @@ class FakeInstagramClient:
             acct.media = [
                 MediaItem(f"{ig_id}-{i}", f"Old reel {i}", now - timedelta(days=3 * (12 - i))) for i in range(12)
             ]
+            for i, m in enumerate(acct.media):
+                if i % 2 == 0:  # some stand-in comments, so audience detection has something to read
+                    at = m.published_at + timedelta(hours=5)
+                    self.comment_store[m.ig_media_id] = [
+                        (f"{m.ig_media_id}-c{j}", text, at) for j, text in enumerate(SAMPLE_COMMENTS[i % 3])
+                    ]
             self.accounts[ig_id] = acct
             self.tokens[token] = ig_id
         if token not in self.tokens:

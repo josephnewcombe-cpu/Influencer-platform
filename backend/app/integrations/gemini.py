@@ -1,0 +1,317 @@
+"""Gemini implementation of ModelClient, over the REST API.
+
+Every method asks for JSON against a fixed schema, so outputs can be validated and stored.
+Video goes to the model as a file (picture and sound together); the opening seconds are sent
+a second time at a higher frame rate because the hook is decided in the first second.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+from pathlib import Path
+
+import httpx
+
+from app.domain.tags import VOCABULARY, validate_tags
+from app.integrations.model_client import ModelResult
+
+BASE = "https://generativelanguage.googleapis.com"
+INLINE_VIDEO_LIMIT = 15 * 1024 * 1024
+HOOK_SECONDS = 3
+HOOK_FPS = 8
+
+SYSTEM = (
+    "You work inside a testing tool for small Instagram creators. Write in plain, natural "
+    "English a creator would use themselves. Never invent statistics. Return only what the "
+    "schema asks for."
+)
+
+
+class ModelError(Exception):
+    pass
+
+
+def _obj(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "OBJECT", "properties": props, "required": required or list(props)}
+
+
+def _arr(items: dict) -> dict:
+    return {"type": "ARRAY", "items": items}
+
+
+STR = {"type": "STRING"}
+INT = {"type": "INTEGER"}
+
+SLOT_KINDS_FULL = ["opener", "core", "ending", "cutaway"]
+
+
+class GeminiModelClient:
+    provider = "gemini"
+
+    def __init__(self, api_key: str, model: str = "gemini-flash-latest", http: httpx.Client | None = None):
+        if not api_key:
+            raise RuntimeError("CTP_GEMINI_API_KEY is not set")
+        self.model = model
+        self.http = http or httpx.Client(timeout=180, headers={"x-goog-api-key": api_key})
+
+    # --- transport ---
+
+    def _generate(self, parts: list[dict], schema: dict | None, temperature: float = 0.7) -> tuple[object, dict]:
+        config: dict = {"temperature": temperature}
+        if schema is not None:
+            config |= {"responseMimeType": "application/json", "responseSchema": schema}
+        body = {
+            "systemInstruction": {"parts": [{"text": SYSTEM}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": config,
+        }
+        last: Exception | None = None
+        for attempt in range(3):
+            try:
+                r = self.http.post(f"{BASE}/v1beta/models/{self.model}:generateContent", json=body)
+            except httpx.HTTPError as exc:
+                last = exc
+            else:
+                if r.status_code == 200:
+                    data = r.json()
+                    try:
+                        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+                    except (KeyError, IndexError) as exc:
+                        raise ModelError(f"Gemini returned no content: {json.dumps(data)[:300]}") from exc
+                    usage = data.get("usageMetadata", {})
+                    return (json.loads(text) if schema is not None else text.strip()), usage
+                last = ModelError(f"Gemini {r.status_code}: {r.text[:300]}")
+                if r.status_code not in (429, 500, 502, 503, 504):
+                    break
+            time.sleep(2 * (attempt + 1))
+        raise last if isinstance(last, ModelError) else ModelError(str(last))
+
+    def _result(self, output, usage: dict) -> ModelResult:
+        return ModelResult(output, self.provider, self.model, None, usage)
+
+    def _video_parts(self, path: Path) -> list[dict]:
+        """The whole video at the default sampling, then the opening seconds at a higher frame rate."""
+        if path.stat().st_size <= INLINE_VIDEO_LIMIT:
+            ref = {"inlineData": {"mimeType": "video/mp4", "data": base64.b64encode(path.read_bytes()).decode()}}
+        else:
+            ref = {"fileData": {"mimeType": "video/mp4", "fileUri": self._upload(path)}}
+        return [
+            ref,
+            {**ref, "videoMetadata": {"startOffset": "0s", "endOffset": f"{HOOK_SECONDS}s", "fps": HOOK_FPS}},
+        ]
+
+    def _upload(self, path: Path) -> str:
+        size = path.stat().st_size
+        start = self.http.post(
+            f"{BASE}/upload/v1beta/files",
+            headers={
+                "X-Goog-Upload-Protocol": "resumable",
+                "X-Goog-Upload-Command": "start",
+                "X-Goog-Upload-Header-Content-Length": str(size),
+                "X-Goog-Upload-Header-Content-Type": "video/mp4",
+            },
+            json={"file": {"display_name": path.name}},
+        )
+        start.raise_for_status()
+        with path.open("rb") as f:
+            done = self.http.post(
+                start.headers["x-goog-upload-url"],
+                headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"},
+                content=f.read(),
+            )
+        done.raise_for_status()
+        file = done.json()["file"]
+        for _ in range(60):
+            if file.get("state") == "ACTIVE":
+                return file["uri"]
+            if file.get("state") == "FAILED":
+                raise ModelError("Gemini could not process the video")
+            time.sleep(2)
+            file = self.http.get(f"{BASE}/v1beta/{file['name']}").json()
+        raise ModelError("Gemini took too long to process the video")
+
+    # --- ModelClient ---
+
+    def expand_audience(self, *, viewer, feeling):
+        prompt = (
+            f"A creator says their content is for: {viewer!r}. What that viewer feels but has not said: "
+            f"{feeling!r}.\nSuggest six specific audiences worth testing. Each is one short phrase naming who "
+            "they are and the unspoken feeling or situation, different enough from the others that content "
+            "made for one would not suit another. Stay close to what the creator said; do not add medical or "
+            "other sensitive labels they did not use."
+        )
+        out, usage = self._generate([{"text": prompt}], _arr(STR))
+        return self._result([s.strip() for s in out if s.strip()][:6], usage)
+
+    def write_brief(self, *, concept, goal, mode, fmt, hypotheses, playbook, winner=None):
+        goal_note = {
+            "grow": "Goal: growth. Broad hooks and endings that invite a share or follow.",
+            "sell": "Goal: sales. Openers that lead with the problem; endings that point to the product or a save.",
+            "brand": "Goal: brand deals. Formats that show the creator can carry a message and hold attention.",
+        }[goal]
+        lines = [
+            f"Concept to film: {concept!r}.",
+            goal_note,
+            "Audiences being tested: " + ("; ".join(hypotheses) or "not set yet") + ".",
+        ]
+        if playbook:
+            lines.append("What has worked or failed for this creator so far:\n- " + "\n- ".join(playbook))
+        stretching = mode == "stretch" and bool(winner)
+        if stretching:
+            lines.append(
+                f"Mode: stretch. A winner exists: hook {winner.get('hook')!r}"
+                + (f", built from: {'; '.join(winner['elements'])}" if winner.get("elements") else "")
+                + ". Stay close to it and vary one thing at a time."
+            )
+        else:
+            lines.append("Mode: explore. Make the options clearly different from each other.")
+        if fmt == "light":
+            lines.append(
+                "Write a light brief: ONE slot of kind light_clip (position 0) telling the creator what 5 to 10 "
+                "second clip to film, leaving room at the top of the frame for text."
+            )
+            if stretching and winner.get("hook"):
+                lines.append(
+                    f"Then write five on-screen hooks under 60 characters. The first must be the winning hook, "
+                    f"word for word: {winner['hook']!r}. The other four are close variations of it that each "
+                    "change one thing only (turn it into a question, shorten it, address the viewer directly, "
+                    "swap one key word). They must still be recognisably the same idea."
+                )
+            else:
+                lines.append(
+                    "Then write five on-screen hooks to test on that clip, each under 60 characters, each a "
+                    "different type of hook (question, claim, named concept, story opener, direct address)."
+                )
+            kinds = ["light_clip"]
+        else:
+            lines.append(
+                "Write a full brief for a 10 to 15 minute shoot: three opener slots (positions 0-2, different "
+                "first lines or visuals for the same idea), one core slot, two ending slots (different calls to "
+                "action suited to the goal), and two or three cutaway slots. Also write three short on-screen "
+                "hooks under 60 characters."
+            )
+            kinds = SLOT_KINDS_FULL
+        lines.append(
+            "Instructions set structure only (for example 'open with a question about X'); the words stay the "
+            "creator's own. One or two sentences per slot."
+        )
+        schema = _obj(
+            {
+                "slots": _arr(_obj({"kind": {"type": "STRING", "enum": kinds}, "position": INT, "instruction": STR})),
+                "hooks": _arr(STR),
+            }
+        )
+        out, usage = self._generate([{"text": "\n".join(lines)}], schema)
+        return self._result(_normalise_brief(out, fmt), usage)
+
+    def draft_copy(self, *, concept, past_captions, n):
+        style = "\n".join(f"- {c[:300]}" for c in past_captions[:10]) or "(none yet: keep it simple and conversational)"
+        prompt = (
+            f"Write {n} different Instagram reel captions and matching short on-screen hooks for the concept "
+            f"{concept!r}. Match the voice of this creator's past captions:\n{style}\n"
+            "Captions: one to three sentences, no hashtag walls (two at most), no emoji unless the past captions "
+            "use them. Hooks: under 60 characters."
+        )
+        out, usage = self._generate([{"text": prompt}], _arr(_obj({"hook_text": STR, "caption": STR})))
+        if not out:
+            raise ModelError("Gemini returned no copy")
+        out = [out[i % len(out)] for i in range(n)]
+        return self._result(out, usage)
+
+    def tag_video(self, *, video_path, caption):
+        props = {}
+        for key, spec in VOCABULARY.items():
+            if spec["type"] == "enum":
+                props[key] = {"type": "STRING", "enum": spec["values"]}
+            elif spec["type"] == "int":
+                props[key] = INT
+            elif spec["type"] == "number":
+                props[key] = {"type": "NUMBER"}
+            else:
+                props[key] = STR
+        prompt = (
+            "Describe this reel using the fixed tag vocabulary. The second copy of the video is the opening "
+            f"{HOOK_SECONDS} seconds at a higher frame rate: use it for hook_type, hook_text (word for word, "
+            "on-screen or spoken) and opening_visual (what is on screen in the first second). audience_cue is "
+            "who the reel addresses, stated or implied. pace_cuts is the number of cuts. Keep free-text tags "
+            f"under ten words.\nCaption: {caption!r}"
+        )
+        path = Path(video_path)
+        parts = [*self._video_parts(path), {"text": prompt}] if path.is_file() else [{"text": prompt}]
+        out, usage = self._generate(parts, _obj(props), temperature=0.1)
+        return self._result(validate_tags(out), usage)
+
+    def group_comments(self, *, comments, hypotheses=()):
+        numbered = "\n".join(f"{i}: {c[:400]}" for i, c in enumerate(comments))
+        hyp = "\n".join(f"{i}: {h}" for i, h in enumerate(hypotheses)) or "(none)"
+        prompt = (
+            "These are comments on one creator's reels, numbered. Group the comments by WHO is speaking and "
+            "what situation they describe (for example 'parents describing their own child'), not by sentiment. "
+            "Skip generic praise, emoji-only comments and spam. A group must describe a kind of person or their "
+            "situation; do not make a group out of people who only ask a practical question. Label each group "
+            "in under ten words, at group level only: never describe an individual. A comment may belong to "
+            "at most one group.\n"
+            f"Audience hypotheses the creator is testing, numbered:\n{hyp}\n"
+            "For each group give hypothesis_index: the number of the hypothesis it clearly supports, or -1 if "
+            f"it matches none.\n\nComments:\n{numbered}"
+        )
+        schema = _arr(_obj({"label": STR, "comment_indexes": _arr(INT), "hypothesis_index": INT}))
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
+        groups = []
+        for g in out:
+            idx = sorted({i for i in g.get("comment_indexes", []) if 0 <= i < len(comments)})
+            h = g.get("hypothesis_index", -1)
+            if idx and g.get("label"):
+                groups.append(
+                    {
+                        "label": g["label"].strip(),
+                        "comment_indexes": idx,
+                        "hypothesis_index": h if isinstance(h, int) and 0 <= h < len(hypotheses) else None,
+                    }
+                )
+        return self._result(groups, usage)
+
+    def word_verdict(self, *, evidence):
+        prompt = (
+            "Explain this test verdict to the creator in two or three plain sentences, as a coach would. "
+            "State the call, how sure we are, and what to do next. If the evidence names a winning hook or "
+            "element, quote it. Use ONLY facts present in the evidence "
+            "below: do not add numbers, causes or advice that are not in it. Do not mention spreads, margins "
+            "or statistics jargon; say 'more than your normal ups and downs' instead.\n"
+            f"Evidence (JSON):\n{json.dumps(_slim_evidence(evidence), default=str)}"
+        )
+        out, usage = self._generate([{"text": prompt}], None, temperature=0.3)
+        return self._result(out, usage)
+
+
+def _normalise_brief(out: dict, fmt: str) -> dict:
+    """Keep only valid slots, renumber positions per kind, and enforce the slot counts."""
+    limits = {"light_clip": 1} if fmt == "light" else {"opener": 3, "core": 1, "ending": 2, "cutaway": 4}
+    counts: dict[str, int] = {}
+    slots = []
+    for s in out.get("slots", []):
+        kind = s.get("kind")
+        if kind not in limits or counts.get(kind, 0) >= limits[kind] or not s.get("instruction"):
+            continue
+        slots.append({"kind": kind, "position": counts.get(kind, 0), "instruction": s["instruction"].strip()})
+        counts[kind] = counts.get(kind, 0) + 1
+    need = {"light_clip": 1} if fmt == "light" else {"opener": 2, "core": 1, "ending": 1}
+    for kind, n in need.items():
+        if counts.get(kind, 0) < n:
+            raise ModelError(f"brief is missing {kind} slots")
+    hooks = []
+    for h in out.get("hooks", []):
+        h = " ".join(str(h).split())
+        if h and h.lower() not in {x.lower() for x in hooks}:
+            hooks.append(h[:80])
+    if fmt == "light" and len(hooks) < 2:
+        raise ModelError("brief needs at least two hooks")
+    return {"slots": slots, "hooks": hooks[:6]}
+
+
+def _slim_evidence(evidence: dict) -> dict:
+    keep = ("call", "confidence", "reason", "next_step", "lead_metric", "n_variants", "n_read", "min_reach",
+            "round_number", "winner", "winning_elements_plain", "fatigue")  # fmt: skip
+    return {k: evidence[k] for k in keep if k in evidence}

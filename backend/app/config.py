@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     meta_redirect_uri: str = "http://localhost:8000/auth/meta/callback"
     meta_graph_version: str = "v24.0"
     gemini_api_key: str = ""
+    # An alias that tracks Google's current fast multimodal model; pin a version for the pilot.
+    gemini_model: str = "gemini-flash-latest"
+    # JSON overrides for app.domain.verdict.Thresholds, e.g. {"min_reach": 200}
+    verdict_thresholds: dict = {}
 
     media_root: str = "/tmp/ctp-media"
     media_signing_secret: str = "dev-only-change-me"

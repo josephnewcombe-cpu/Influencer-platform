@@ -7,6 +7,9 @@ import {
   upload,
   type Alert,
   type Brief,
+  type Hypothesis,
+  type PlaybookItem,
+  type Variant,
   type Concept,
   type Me,
   type Slot,
@@ -113,6 +116,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   const [suggestions, setSuggestions] = useState<string[] | null>(null)
   const [picked, setPicked] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [thinking, setThinking] = useState(false)
 
   if (suggestions)
     return (
@@ -151,15 +155,18 @@ function Onboarding({ onDone }: { onDone: () => void }) {
         </div>
         <button
           className="btn w-full"
-          disabled={viewer.length < 2 || feeling.length < 2}
-          onClick={() =>
-            api<{ suggestions: string[] }>('/me/onboarding', { method: 'PUT', body: { viewer, feeling } }).then(
-              (r) => setSuggestions(r.suggestions),
-              (e) => setError(e.message),
-            )
-          }
+          disabled={viewer.length < 2 || feeling.length < 2 || thinking}
+          onClick={() => {
+            setThinking(true)
+            api<{ suggestions: string[] }>('/me/onboarding', { method: 'PUT', body: { viewer, feeling } })
+              .then(
+                (r) => setSuggestions(r.suggestions),
+                (e) => setError(e.message),
+              )
+              .finally(() => setThinking(false))
+          }}
         >
-          Next
+          {thinking ? 'Thinking…' : 'Next'}
         </button>
         <ErrorText error={error} />
       </div>
@@ -209,7 +216,12 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const concepts = useLoad(() => api<Concept[]>('/concepts'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
+  const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
+  const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
   const [idea, setIdea] = useState('')
+  const [reading, setReading] = useState(false)
+  const testAudience = (h: Hypothesis) =>
+    api<Concept>('/concepts', { body: { idea: `For ${h.label}`, hypothesis_id: h.id } }).then((c) => nav(`/concepts/${c.id}`))
 
   useEffect(() => {
     if (audit.data?.status !== 'waiting') return
@@ -271,6 +283,73 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         )}
       </section>
 
+      <section className="card">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="font-semibold">Audiences</h2>
+          <button
+            className="text-sm text-stone-500 underline disabled:opacity-40"
+            disabled={reading}
+            onClick={() => {
+              setReading(true)
+              api('/me/hypotheses/refresh', { method: 'POST' })
+                .then(audiences.reload, () => {})
+                .finally(() => setReading(false))
+            }}
+          >
+            {reading ? 'Reading comments…' : 'Re-read comments'}
+          </button>
+        </div>
+        {audiences.data?.filter((h) => h.status !== 'dropped').length === 0 && (
+          <p className="text-sm text-stone-500">No audiences yet.</p>
+        )}
+        <ul className="space-y-3">
+          {audiences.data
+            ?.filter((h) => h.status !== 'dropped')
+            .map((h) => (
+              <li key={h.id} className="rounded-xl bg-stone-100 p-3">
+                <p className="font-medium">{h.label}</p>
+                <p className="mt-1 text-sm text-stone-600">
+                  {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
+                  {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
+                  {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
+                  {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
+                </p>
+                <div className="mt-2 flex gap-4 text-sm">
+                  <button className="font-medium underline" onClick={() => testAudience(h)}>
+                    Test this audience
+                  </button>
+                  <button
+                    className="text-stone-500 underline"
+                    onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
+                  >
+                    Not for me
+                  </button>
+                </div>
+              </li>
+            ))}
+        </ul>
+      </section>
+
+      {!!playbook.data?.length && (
+        <section className="card">
+          <h2 className="mb-2 font-semibold">Your playbook</h2>
+          <ul className="space-y-2">
+            {playbook.data.map((p) => (
+              <li key={p.id} className="flex gap-2 text-sm">
+                <span
+                  className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+                    p.outcome === 'works' ? 'bg-green-100 text-green-800' : 'bg-stone-200 text-stone-700'
+                  }`}
+                >
+                  {p.outcome === 'works' ? 'Works' : p.outcome === 'spent' ? 'Spent' : 'Flat'}
+                </span>
+                <span>{p.finding}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="space-y-2">
         <h2 className="font-semibold">Concepts</h2>
         {concepts.data?.map((c) => (
@@ -318,9 +397,16 @@ function ConceptPage() {
   const nav = useNavigate()
   const { data, error } = useLoad(() => api<ConceptDetail>(`/concepts/${id}`), [id])
   const [busy, setBusy] = useState(false)
+  const [briefError, setBriefError] = useState<string | null>(null)
   const newBrief = (format: 'light' | 'full') => {
     setBusy(true)
-    api<Brief>(`/concepts/${id}/briefs`, { body: { format } }).then((b) => nav(`/briefs/${b.id}`))
+    api<Brief>(`/concepts/${id}/briefs`, { body: { format } }).then(
+      (b) => nav(`/briefs/${b.id}`),
+      (e) => {
+        setBusy(false)
+        setBriefError(e.message)
+      },
+    )
   }
   return (
     <Shell title={data?.idea ?? 'Concept'} back="/">
@@ -337,13 +423,18 @@ function ConceptPage() {
         </Link>
       ))}
       <div className="card space-y-2">
-        <p className="font-medium">Get a filming brief</p>
+        <p className="font-medium">{data?.status === 'won' ? 'Stretch this winner' : 'Get a filming brief'}</p>
+        {data?.status === 'won' && (
+          <p className="text-sm text-stone-500">The next brief stays close to what won and changes one thing at a time.</p>
+        )}
         <button className="btn w-full" disabled={busy} onClick={() => newBrief('light')}>
           Quick: one clip, several hooks
         </button>
         <button className="btn-ghost w-full" disabled={busy} onClick={() => newBrief('full')}>
           Full: openers, core, endings (10–15 min)
         </button>
+        {busy && <p className="text-sm text-stone-500">Writing your brief…</p>}
+        <ErrorText error={briefError} />
       </div>
     </Shell>
   )
@@ -351,6 +442,7 @@ function ConceptPage() {
 
 function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
   const [pct, setPct] = useState<number | null>(null)
+  const [waiting, setWaiting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pick = async (file: File) => {
     setError(null)
@@ -359,13 +451,14 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
         method: 'POST',
       })
       setPct(0)
-      await upload(upload_url, file, setPct)
+      await upload(upload_url, file, setPct, setWaiting)
       await api(`/clips/${clip_id}/complete`, { method: 'POST' })
       onChange()
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setPct(null)
+      setWaiting(false)
     }
   }
   const status = slot.clip?.status
@@ -378,13 +471,18 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
       {status === 'ready' && <p className="text-sm text-green-700">Uploaded ✓</p>}
       {status === 'rejected' && <p className="text-sm text-red-700">{slot.clip?.reject_reason}</p>}
       {pct !== null ? (
-        <div className="h-2 overflow-hidden rounded bg-stone-200">
-          <div className="h-full bg-stone-900" style={{ width: `${pct}%` }} />
+        <div>
+          <div className="h-2 overflow-hidden rounded bg-stone-200">
+            <div className="h-full bg-stone-900 transition-all" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1 text-sm text-stone-500">
+            {waiting ? 'Connection dropped. Picking up where it left off…' : `Uploading ${pct}%`}
+          </p>
         </div>
       ) : (
         <label className="btn-ghost w-full cursor-pointer">
           {status === 'ready' ? (slot.kind === 'light_clip' ? 'Add another take' : 'Replace') : 'Film or choose a clip'}
-          <input type="file" accept="video/*" capture="user" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
+          <input type="file" accept="video/*" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
         </label>
       )}
       <ErrorText error={error} />
@@ -397,6 +495,7 @@ function BriefPage() {
   const nav = useNavigate()
   const { data, error, reload } = useLoad(() => api<Brief>(`/briefs/${id}`), [id])
   const [buildError, setBuildError] = useState<string | null>(null)
+  const [building, setBuilding] = useState(false)
   return (
     <Shell title="Filming brief" back={data ? `/concepts/${data.concept_id}` : '/'}>
       <ErrorText error={error} />
@@ -413,58 +512,182 @@ function BriefPage() {
       {data?.slots.map((s) => <SlotCard key={s.id} slot={s} onChange={reload} />)}
       <button
         className="btn w-full"
-        onClick={() =>
+        disabled={building}
+        onClick={() => {
+          setBuilding(true)
+          setBuildError(null)
           api<TestT>(`/briefs/${id}/tests`, { method: 'POST' }).then(
             (t) => nav(`/tests/${t.id}`),
-            (e) => setBuildError(e.message),
+            (e) => {
+              setBuilding(false)
+              setBuildError(e.message)
+            },
           )
-        }
+        }}
       >
-        Build variants
+        {building ? 'Building…' : 'Build variants'}
       </button>
       <ErrorText error={buildError} />
     </Shell>
   )
 }
 
-// ---------- test: approve, schedule, status ----------
+// ---------- test: review, approve, schedule, status ----------
+
+const STYLES: { id: string; name: string; sample: string }[] = [
+  { id: 'classic', name: 'Classic', sample: 'font-bold text-white [text-shadow:0_0_3px_#000,0_0_3px_#000,0_1px_4px_#000]' },
+  { id: 'label', name: 'Label', sample: 'rounded bg-white px-1.5 font-bold text-black' },
+  { id: 'shade', name: 'Shade', sample: 'rounded bg-black/60 px-1.5 font-bold text-white' },
+]
+
+const mediaPath = (url: string) => {
+  const u = new URL(url, window.location.origin)
+  return u.pathname + u.search
+}
 
 function TestPage() {
   const { id } = useParams()
   const { data, error, reload } = useLoad(() => api<TestT>(`/tests/${id}`), [id])
+  const [test, setTest] = useState<TestT | null>(null)
   const [start, setStart] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10))
   const [time, setTime] = useState('18:00')
   const [msg, setMsg] = useState<string | null>(null)
+  const [focus, setFocus] = useState<string | null>(null)
 
+  useEffect(() => setTest(data), [data])
   useEffect(() => {
-    if (!data || data.variants.every((v) => v.render_path)) return
-    const t = setTimeout(reload, 4000) // renders run in the background
+    if (!test || test.status !== 'building' || test.variants.every((v) => v.render_path)) return
+    const t = setTimeout(reload, 3000) // renders run in the background
     return () => clearTimeout(t)
-  }, [data, reload])
+  }, [test, reload])
 
-  if (!data) return <Shell title="Test" back="/"><ErrorText error={error} /></Shell>
-  const allApproved = data.variants.every((v) => v.approved_at)
+  if (!test)
+    return (
+      <Shell title="Test" back="/">
+        <ErrorText error={error} />
+      </Shell>
+    )
+
+  const act = (p: Promise<TestT>) => p.then(setTest, (e) => setMsg(e.message))
+  const building = test.status === 'building'
+  const approved = test.variants.filter((v) => v.approved_at).length
+  const allApproved = approved === test.variants.length
+  const pending = test.variants.filter((v) => !v.approved_at)
+  const current = pending.find((v) => v.id === focus) ?? pending[0]
+  const allRendered = test.variants.every((v) => v.render_path)
+
   return (
-    <Shell title={`Round ${data.round_number}`} back="/">
-      <p className="text-stone-600">Status: {data.status}</p>
-      {data.status === 'paused' && (
+    <Shell title={`Round ${test.round_number}`} back={`/concepts/${test.concept_id}`}>
+      {test.verdict && (
+        <div className="card">
+          <p className="text-sm text-stone-500">Verdict · {test.verdict.confidence} confidence</p>
+          <p className="text-lg font-semibold">{CALL_LABEL[test.verdict.call] ?? test.verdict.call}</p>
+          {test.verdict.explanation && <p className="mt-1 text-stone-700">{test.verdict.explanation}</p>}
+        </div>
+      )}
+
+      {test.status === 'paused' && (
         <div className="card space-y-2 bg-amber-50 ring-amber-200">
-          <p>This test is paused ({data.paused_reason?.replaceAll('_', ' ')}).</p>
-          <button className="btn w-full" onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: false } }).then(reload, (e) => setMsg(e.message))}>
+          <p>This test is paused ({test.paused_reason?.replaceAll('_', ' ')}).</p>
+          <button
+            className="btn w-full"
+            onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: false } }).then(reload, (e) => setMsg(e.message))}
+          >
             Wait and retry as trial reels
           </button>
-          <button className="btn-ghost w-full" onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: true } }).then(reload, (e) => setMsg(e.message))}>
+          <button
+            className="btn-ghost w-full"
+            onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: true } }).then(reload, (e) => setMsg(e.message))}
+          >
             Post as ordinary reels (reaches followers)
           </button>
         </div>
       )}
-      {data.variants.map((v, i) => (
-        <VariantCard key={v.id} n={i + 1} v={v} onChange={reload} />
-      ))}
-      {data.status === 'building' && (
+
+      {building && (
+        <div className="card space-y-2">
+          <p className="text-sm font-medium text-stone-500">On-screen text style (same for every variant)</p>
+          <div className="grid grid-cols-3 gap-2">
+            {STYLES.map((s) => (
+              <button
+                key={s.id}
+                aria-pressed={test.text_style === s.id}
+                onClick={() => test.text_style !== s.id && act(api<TestT>(`/tests/${id}/text-style`, { body: { style: s.id } }))}
+                className={`flex h-16 items-center justify-center rounded-xl bg-gradient-to-br from-stone-400 to-stone-600 text-sm ${
+                  test.text_style === s.id ? 'ring-2 ring-stone-900 ring-offset-2' : ''
+                }`}
+              >
+                <span className={s.sample}>{s.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {building && current && (
+        <ReviewCard
+          key={current.id + (current.render_path ?? '')}
+          v={current}
+          position={test.variants.indexOf(current) + 1}
+          total={test.variants.length}
+          approved={approved}
+          onApprove={(caption) =>
+            api(`/variants/${current.id}/approve`, { body: { caption } }).then(() => {
+              setFocus(null)
+              reload()
+            })
+          }
+          onEditHook={(hook_text) => act(api<TestT>(`/variants/${current.id}`, { method: 'PATCH', body: { hook_text } }))}
+          onSkip={
+            pending.length > 1
+              ? () => setFocus(pending[(pending.indexOf(current) + 1) % pending.length].id)
+              : undefined
+          }
+        />
+      )}
+      {building && pending.length > 1 && (
+        <button
+          className="btn-ghost w-full"
+          disabled={!allRendered}
+          onClick={() => act(api<TestT>(`/tests/${id}/approve-all`, { method: 'POST' }))}
+        >
+          {allRendered ? `Approve all ${pending.length} remaining` : 'Rendering…'}
+        </button>
+      )}
+
+      <div className="card">
+        <p className="mb-2 text-sm font-medium text-stone-500">
+          {building ? `${approved} of ${test.variants.length} approved` : `Status: ${test.status}`}
+        </p>
+        <ul className="divide-y divide-stone-100">
+          {test.variants.map((v, i) => (
+            <li key={v.id}>
+              <button
+                className="flex w-full items-center gap-3 py-2 text-left"
+                disabled={!building || !!v.approved_at}
+                onClick={() => setFocus(v.id)}
+              >
+                <span className="w-5 shrink-0 text-sm text-stone-400">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate">{v.recipe.hook_text}</span>
+                <span className="shrink-0 text-sm text-stone-500">
+                  {v.publish
+                    ? `${v.publish.status} · ${new Date(v.publish.scheduled_for).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${v.publish.as_trial ? '' : ' · ordinary'}`
+                    : v.approved_at
+                      ? 'Approved ✓'
+                      : v.render_path
+                        ? 'To review'
+                        : 'Rendering…'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {building && (
         <div className="card space-y-3">
           <p className="font-medium">Schedule</p>
-          <p className="text-sm text-stone-500">Variants go out at about the same time each day, in random order.</p>
+          <p className="text-sm text-stone-500">Variants go out as trial reels at about the same time each day, in random order.</p>
           <div className="grid grid-cols-2 gap-2">
             <input type="date" className="input" value={start} onChange={(e) => setStart(e.target.value)} />
             <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
@@ -472,7 +695,7 @@ function TestPage() {
           <button
             className="btn w-full"
             disabled={!allApproved}
-            onClick={() => api(`/tests/${id}/schedule`, { body: { start, time } }).then(reload, (e) => setMsg(e.message))}
+            onClick={() => act(api<TestT>(`/tests/${id}/schedule`, { body: { start, time } }))}
           >
             {allApproved ? 'Schedule trial reels' : 'Approve every variant first'}
           </button>
@@ -483,29 +706,93 @@ function TestPage() {
   )
 }
 
-function VariantCard({ n, v, onChange }: { n: number; v: TestT['variants'][number]; onChange: () => void }) {
+// One variant at a time: watch, tweak the words if needed, approve, and the next one appears.
+function ReviewCard(props: {
+  v: Variant
+  position: number
+  total: number
+  approved: number
+  onApprove: (caption: string) => Promise<void>
+  onEditHook: (hook: string) => void
+  onSkip?: () => void
+}) {
+  const { v } = props
   const [caption, setCaption] = useState(v.recipe.caption)
+  const [hook, setHook] = useState(v.recipe.hook_text)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
   return (
-    <div className="card space-y-2">
-      <p className="text-sm font-medium text-stone-500">Variant {n}</p>
+    <div className="card space-y-3">
+      <div className="flex items-center justify-between text-sm text-stone-500">
+        <span>
+          Variant {props.position} of {props.total}
+        </span>
+        <span>{props.approved} approved</span>
+      </div>
       {v.preview_url ? (
-        <video src={new URL(v.preview_url).pathname + new URL(v.preview_url).search} controls playsInline className="aspect-[9/16] w-full rounded-xl bg-black" />
+        <video
+          src={mediaPath(v.preview_url)}
+          autoPlay
+          muted
+          loop
+          playsInline
+          controls
+          className="mx-auto aspect-[9/16] max-h-[60dvh] rounded-xl bg-black"
+        />
       ) : (
-        <div className="flex aspect-[9/16] w-full items-center justify-center rounded-xl bg-stone-200 text-stone-500">Rendering…</div>
+        <div className="mx-auto flex aspect-[9/16] max-h-[60dvh] items-center justify-center rounded-xl bg-stone-200 text-stone-500">
+          Rendering…
+        </div>
       )}
-      <p className="font-medium">“{v.recipe.hook_text}”</p>
-      <textarea className="input text-sm" rows={2} value={caption} onChange={(e) => setCaption(e.target.value)} disabled={!!v.approved_at} />
-      {v.publish ? (
-        <p className="text-sm text-stone-600">
-          {v.publish.status} · {new Date(v.publish.scheduled_for).toLocaleString()} {v.publish.as_trial ? '· trial' : '· ordinary reel'}
-        </p>
-      ) : v.approved_at ? (
-        <p className="text-sm text-green-700">Approved ✓</p>
+      {editing ? (
+        <div className="space-y-2">
+          <label className="label">On-screen hook</label>
+          <input className="input" value={hook} maxLength={80} onChange={(e) => setHook(e.target.value)} />
+          <div className="flex gap-2">
+            <button
+              className="btn flex-1"
+              disabled={!hook.trim() || hook.trim() === v.recipe.hook_text}
+              onClick={() => props.onEditHook(hook.trim())}
+            >
+              Save and re-render
+            </button>
+            <button
+              className="btn-ghost"
+              onClick={() => {
+                setHook(v.recipe.hook_text)
+                setEditing(false)
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       ) : (
-        <button className="btn w-full" onClick={() => api(`/variants/${v.id}/approve`, { body: { caption } }).then(onChange)}>
-          Approve
+        <button className="block w-full text-left font-medium" onClick={() => setEditing(true)}>
+          “{v.recipe.hook_text}” <span className="text-sm font-normal text-stone-400 underline">edit</span>
         </button>
       )}
+      <div>
+        <label className="label">Caption</label>
+        <textarea className="input text-sm" rows={3} value={caption} onChange={(e) => setCaption(e.target.value)} />
+      </div>
+      <div className="flex gap-2">
+        <button
+          className="btn flex-1"
+          disabled={!v.render_path || busy || editing}
+          onClick={() => {
+            setBusy(true)
+            props.onApprove(caption).finally(() => setBusy(false))
+          }}
+        >
+          Approve
+        </button>
+        {props.onSkip && (
+          <button className="btn-ghost" onClick={props.onSkip}>
+            Later
+          </button>
+        )}
+      </div>
     </div>
   )
 }

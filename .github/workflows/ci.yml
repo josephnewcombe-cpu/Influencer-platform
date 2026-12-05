@@ -1,8 +1,6 @@
 name: CI
 on:
   push:
-    branches: [main]
-  pull_request:
 
 jobs:
   backend:
@@ -23,7 +21,7 @@ jobs:
       CTP_DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ctp_test
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-inter
       - uses: astral-sh/setup-uv@v6
       - run: uv sync
       - run: uv run ruff check app tests

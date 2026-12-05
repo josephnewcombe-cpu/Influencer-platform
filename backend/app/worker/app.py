@@ -81,7 +81,23 @@ def ingest_account(account_id: str) -> int:
 
     ig, cipher, model, _ = _deps()
     with unit_of_work() as s:
-        return ingest_back_catalogue(s, s.get(IgAccount, uuid.UUID(account_id)), ig, cipher, model)
+        acct = s.get(IgAccount, uuid.UUID(account_id))
+        new = ingest_back_catalogue(s, acct, ig, cipher, model)
+        creator_id = str(acct.creator_id)
+    detect_audiences.defer(creator_id=creator_id)
+    return new
+
+
+@app.task(queue="analyse")
+def detect_audiences(creator_id: str) -> int:
+    """Group recent comments by who is speaking and update the audience hypotheses."""
+    from app.models import Creator
+    from app.services.audience import detect_audiences as _detect
+
+    _, _, model, _ = _deps()
+    with unit_of_work() as s:
+        creator = s.get(Creator, uuid.UUID(creator_id))
+        return len(_detect(s, creator, model)) if creator else 0
 
 
 @app.task(queue="render")
@@ -96,9 +112,13 @@ def render_variant(variant_id: str) -> str:
 
 @app.task(queue="verdict")
 def compute_verdict(test_id: str) -> str:
-    from app.models import Test
+    from app.models import Concept, Test
     from app.services.verdicts import compute_verdict as _compute
 
     _, _, model, _ = _deps()
     with unit_of_work() as s:
-        return str(_compute(s, s.get(Test, uuid.UUID(test_id)), model).id)
+        test = s.get(Test, uuid.UUID(test_id))
+        verdict_id = str(_compute(s, test, model).id)
+        creator_id = str(s.get(Concept, test.concept_id).creator_id)
+    detect_audiences.defer(creator_id=creator_id)
+    return verdict_id

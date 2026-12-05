@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -19,9 +20,11 @@ from app.models import (
     Clip,
     ClipStatus,
     Concept,
+    ConceptStatus,
     Creator,
     HypothesisStatus,
-    PlaybookEntry,
+    IgAccount,
+    Mode,
     Post,
     Slot,
     SlotKind,
@@ -30,6 +33,10 @@ from app.models import (
     Variant,
     VariantKind,
 )
+from app.services import playbook
+from app.services.verdicts import winner_for
+
+LIGHT_DEFAULT_VARIANTS = 6
 
 
 class BuildError(Exception):
@@ -46,12 +53,14 @@ def create_brief(session: Session, concept: Concept, fmt: BriefFormat, model: Mo
             )
         )
     ]
-    playbook = [
-        p.finding
-        for p in session.scalars(
-            select(PlaybookEntry).where(PlaybookEntry.creator_id == creator.id).order_by(PlaybookEntry.strength.desc())
-        )
-    ][:10]
+    if concept.hypothesis_id:
+        target = session.get(AudienceHypothesis, concept.hypothesis_id)
+        if target:  # the audience this concept is aimed at goes first
+            hyps = [target.label] + [h for h in hyps if h != target.label]
+    lines = playbook.for_brief(session, creator.id)
+    # A brief on a concept that has already won stretches the winner; anything else explores.
+    winner = winner_for(session, concept) if concept.status is ConceptStatus.WON else None
+    mode = Mode.STRETCH if winner else Mode.EXPLORE
     out, call = logged_call(
         session,
         model,
@@ -61,14 +70,17 @@ def create_brief(session: Session, concept: Concept, fmt: BriefFormat, model: Mo
         creator_id=creator.id,
         concept=concept.idea,
         goal=creator.goal.value,
-        mode=creator.mode.value,
+        mode=mode.value,
         fmt=fmt.value,
         hypotheses=hyps,
-        playbook=playbook,
+        playbook=lines,
+        winner=winner,
     )
-    brief = Brief(
-        concept_id=concept.id, format=fmt, mode=creator.mode, hooks=out.get("hooks", []), model_call_id=call.id
-    )
+    hooks = list(out.get("hooks", []))
+    if winner and winner.get("hook"):
+        # A stretch round always carries the winning hook unchanged, as the control.
+        hooks = [winner["hook"]] + [h for h in hooks if h.strip().lower() != winner["hook"].strip().lower()]
+    brief = Brief(concept_id=concept.id, format=fmt, mode=mode, hooks=hooks, model_call_id=call.id)
     session.add(brief)
     session.flush()
     for s in out["slots"]:
@@ -142,13 +154,27 @@ def build_variants(
     grid = 1
     for levels in factors.values():
         grid *= len(levels)
-    target = n or min(MAX_VARIANTS, grid)
+    # Fewer variants each get more reach, which small accounts need; the light format starts at six.
+    default = LIGHT_DEFAULT_VARIANTS if brief.format == BriefFormat.LIGHT else MAX_VARIANTS
+    target = n or min(default, grid)
     if target < MIN_VARIANTS and grid >= MIN_VARIANTS:
         target = MIN_VARIANTS
     target = min(target, grid)
     combos = pick_combinations(factors, target, seed=seed)
 
-    past = [p.caption for p in session.scalars(select(Post).order_by(Post.published_at.desc()).limit(20)) if p.caption]
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == concept.creator_id).scalar_subquery()
+    past = [
+        p.caption
+        for p in session.scalars(
+            select(Post)
+            .where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))
+            .order_by(Post.published_at.desc())
+            .limit(20)
+        )
+        if p.caption
+    ]
+    creator = session.get(Creator, concept.creator_id)
+    style = (creator.onboarding or {}).get("text_style", "classic")
     copy, _ = logged_call(
         session,
         model,
@@ -168,7 +194,9 @@ def build_variants(
     for combo, text in zip(combos, copy, strict=True):
         hook = combo.get("hook") or text["hook_text"]
         if brief.format == BriefFormat.LIGHT:
-            recipe = Recipe(format="light", light_clip_id=combo["clip"], hook_text=hook, caption=text["caption"])
+            recipe = Recipe(
+                format="light", light_clip_id=combo["clip"], hook_text=hook, caption=text["caption"], text_style=style
+            )
         else:
             recipe = Recipe(
                 format="full",
@@ -178,6 +206,7 @@ def build_variants(
                 cutaway_clip_ids=cutaways,
                 hook_text=hook,
                 caption=text["caption"],
+                text_style=style,
             )
         v = Variant(
             test_id=test.id, kind=VariantKind.TEST, recipe_version=RECIPE_VERSION, recipe=recipe.model_dump(mode="json")
@@ -198,8 +227,10 @@ def render_variant(session: Session, variant: Variant, storage: MediaStorage) ->
         else [recipe.opener_clip_id, recipe.core_clip_id, *recipe.cutaway_clip_ids[:1], recipe.ending_clip_id]
     )
     inputs = [storage.path_for(session.get(Clip, cid).storage_path) for cid in ids]
-    key = f"renders/{variant.test_id}/{variant.id}.mp4"
-    render.render(inputs, storage.path_for(key), hook_text=recipe.hook_text)
+    # The key changes with the text, so a re-render is never served from a stale cache.
+    stamp = hashlib.sha256(f"{recipe.hook_text}|{recipe.text_style}".encode()).hexdigest()[:8]
+    key = f"renders/{variant.test_id}/{variant.id}-{stamp}.mp4"
+    render.render(inputs, storage.path_for(key), hook_text=recipe.hook_text, text_style=recipe.text_style)
     variant.render_path = key
     session.flush()
     return key
@@ -221,3 +252,38 @@ def approve_variant(
     variant.approved_at = datetime.now(UTC)
     session.flush()
     return variant
+
+
+TEXT_STYLE_NAMES = ("classic", "label", "shade")
+
+
+def set_text_style(session: Session, test: Test, style: str) -> list[Variant]:
+    """Change the on-screen text style for the whole test, so style is never what differs
+    between variants. Returns the variants that need rendering again."""
+    if style not in TEXT_STYLE_NAMES:
+        raise BuildError("Unknown text style.")
+    if test.status != TestStatus.BUILDING:
+        raise BuildError("The style can only change before the test is scheduled.")
+    changed = []
+    for v in session.scalars(select(Variant).where(Variant.test_id == test.id)):
+        recipe = Recipe.model_validate(v.recipe)
+        if recipe.text_style != style:
+            recipe.text_style = style
+            v.recipe = recipe.model_dump(mode="json")
+            v.render_path = None
+            changed.append(v)
+    concept = session.get(Concept, test.concept_id)
+    creator = session.get(Creator, concept.creator_id)
+    creator.onboarding = {**(creator.onboarding or {}), "text_style": style}  # remembered for next time
+    session.flush()
+    return changed
+
+
+def approve_all(session: Session, test: Test) -> int:
+    n = 0
+    for v in session.scalars(select(Variant).where(Variant.test_id == test.id, Variant.approved_at.is_(None))):
+        if v.render_path:  # only what the creator has been able to watch
+            v.approved_at = datetime.now(UTC)
+            n += 1
+    session.flush()
+    return n
