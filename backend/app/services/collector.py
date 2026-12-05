@@ -1,0 +1,64 @@
+"""Collector: snapshots each published variant at 24 hours, 72 hours and 7 days, and pulls comments.
+
+Trial reels have no follower/non-follower split in the API. Snapshots taken before the creator
+graduates a trial are marked non_follower_only; later ones are mixed audience.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.integrations.crypto import TokenCipher
+from app.integrations.instagram import InstagramClient
+from app.models import IgAccount, MetricSnapshot, Post, SnapshotAge
+from app.services.accounts import snapshot_from_insights, store_comments, token_for
+
+AGES = {SnapshotAge.H24: timedelta(hours=24), SnapshotAge.H72: timedelta(hours=72), SnapshotAge.D7: timedelta(days=7)}
+# A snapshot taken this long after its target time is flagged as late.
+LATE_AFTER = timedelta(hours=6)
+
+
+def due_snapshots(session: Session, now: datetime) -> list[tuple[Post, SnapshotAge]]:
+    out = []
+    posts = session.scalars(
+        select(Post).where(Post.variant_id.is_not(None), Post.published_at >= now - timedelta(days=8))
+    )
+    for post in posts:
+        have = {s.age for s in session.scalars(select(MetricSnapshot).where(MetricSnapshot.post_id == post.id))}
+        for age, delta in AGES.items():
+            if age not in have and post.published_at + delta <= now:
+                out.append((post, age))
+    return out
+
+
+def take_snapshot(
+    session: Session,
+    post: Post,
+    age: SnapshotAge,
+    ig: InstagramClient,
+    cipher: TokenCipher,
+    now: datetime | None = None,
+) -> MetricSnapshot:
+    now = now or datetime.now(UTC)
+    acct = session.get(IgAccount, post.ig_account_id)
+    token = token_for(session, acct, ig, cipher, now)
+    snap = snapshot_from_insights(post, age, ig.insights(token, post.ig_media_id), now)
+    lateness = now - (post.published_at + AGES[age])
+    if lateness > LATE_AFTER:
+        snap.raw = {**(snap.raw or {}), "late_by_minutes": int(lateness.total_seconds() // 60)}
+    session.add(snap)
+    store_comments(session, post, ig.comments(token, post.ig_media_id))
+    session.flush()
+    return snap
+
+
+def run_collector(session: Session, ig: InstagramClient, cipher: TokenCipher, now: datetime | None = None) -> int:
+    now = now or datetime.now(UTC)
+    n = 0
+    for post, age in due_snapshots(session, now):
+        take_snapshot(session, post, age, ig, cipher, now)
+        n += 1
+    return n

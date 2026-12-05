@@ -1,0 +1,9 @@
+{
+  "name": "Creator testing",
+  "short_name": "Testing",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#1c1917",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

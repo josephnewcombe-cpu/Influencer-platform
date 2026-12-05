@@ -1,0 +1,169 @@
+"""Connecting an Instagram account, token handling, back-catalogue ingest and data deletion."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.domain.tags import VOCABULARY_VERSION
+from app.integrations.crypto import TokenCipher
+from app.integrations.instagram import InstagramClient, TokenExpired
+from app.integrations.model_client import ModelClient, logged_call
+from app.models import (
+    Alert,
+    Comment,
+    Creator,
+    IgAccount,
+    MetricSnapshot,
+    Post,
+    SnapshotAge,
+    TagSet,
+)
+
+REFRESH_WINDOW = timedelta(days=7)
+AUDIT_REEL_CAP = 50
+
+
+class AccountUnavailable(Exception):
+    pass
+
+
+def connect_account(
+    session: Session, creator: Creator, code: str, ig: InstagramClient, cipher: TokenCipher
+) -> IgAccount:
+    token, expires = ig.exchange_code(code)
+    info = ig.account(token)
+    acct = session.scalar(select(IgAccount).where(IgAccount.ig_user_id == info.ig_user_id))
+    if acct is None:
+        acct = IgAccount(creator_id=creator.id, ig_user_id=info.ig_user_id)
+        session.add(acct)
+    elif acct.creator_id != creator.id:
+        raise AccountUnavailable("This Instagram account is connected to another creator.")
+    acct.username = info.username
+    acct.followers_count = info.followers_count
+    acct.token_ciphertext = cipher.encrypt(token)
+    acct.token_expires_at = expires
+    acct.disconnected_at = None
+    session.flush()
+    return acct
+
+
+def token_for(
+    session: Session, acct: IgAccount, ig: InstagramClient, cipher: TokenCipher, now: datetime | None = None
+) -> str:
+    """Decrypt the token, refreshing it ahead of expiry. Raises TokenExpired if it is gone."""
+    now = now or datetime.now(UTC)
+    if acct.disconnected_at or not acct.token_ciphertext:
+        raise TokenExpired("account disconnected")
+    token = cipher.decrypt(acct.token_ciphertext)
+    if acct.token_expires_at and acct.token_expires_at - now < REFRESH_WINDOW:
+        if acct.token_expires_at <= now:
+            raise TokenExpired("token expired")
+        token, expires = ig.refresh_token(token)
+        acct.token_ciphertext = cipher.encrypt(token)
+        acct.token_expires_at = expires
+    return token
+
+
+def raise_alert(session: Session, creator_id, kind: str, message: str, **context) -> Alert:
+    alert = Alert(creator_id=creator_id, kind=kind, message=message, context={k: str(v) for k, v in context.items()})
+    session.add(alert)
+    session.flush()
+    return alert
+
+
+def comment_hash(ig_comment_id: str) -> str:
+    return hashlib.sha256(f"ig-comment:{ig_comment_id}".encode()).hexdigest()
+
+
+def store_comments(session: Session, post: Post, rows) -> int:
+    added = 0
+    for cid, text, at in rows:
+        h = comment_hash(cid)
+        if session.scalar(select(Comment.id).where(Comment.ig_comment_hash == h)):
+            continue
+        session.add(Comment(post_id=post.id, ig_comment_hash=h, text=text, commented_at=at))
+        added += 1
+    return added
+
+
+def snapshot_from_insights(post: Post, age: SnapshotAge, ins, now: datetime) -> MetricSnapshot:
+    non_follower_only = post.is_trial and (post.graduated_at is None or post.graduated_at > now)
+    return MetricSnapshot(
+        post_id=post.id,
+        age=age,
+        taken_at=now,
+        non_follower_only=non_follower_only,
+        views=ins.views,
+        reach=ins.reach,
+        likes=ins.likes,
+        comments=ins.comments,
+        saves=ins.saves,
+        shares=ins.shares,
+        total_interactions=ins.total_interactions,
+        avg_watch_time_ms=ins.avg_watch_time_ms,
+        total_watch_time_ms=ins.total_watch_time_ms,
+        skip_rate=ins.skip_rate,
+        raw=ins.raw,
+    )
+
+
+def ingest_back_catalogue(
+    session: Session,
+    acct: IgAccount,
+    ig: InstagramClient,
+    cipher: TokenCipher,
+    model: ModelClient | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Pull the last reels, their metrics, comments and tags. Returns the number of new posts."""
+    now = now or datetime.now(UTC)
+    token = token_for(session, acct, ig, cipher, now)
+    new = 0
+    for item in ig.list_reels(token, acct.ig_user_id, limit=AUDIT_REEL_CAP):
+        post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))
+        if post is None:
+            post = Post(
+                ig_account_id=acct.id,
+                ig_media_id=item.ig_media_id,
+                caption=item.caption,
+                permalink=item.permalink,
+                published_at=item.published_at,
+            )
+            session.add(post)
+            session.flush()
+            new += 1
+        if not session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id)):
+            session.add(snapshot_from_insights(post, SnapshotAge.BACKFILL, ig.insights(token, item.ig_media_id), now))
+        store_comments(session, post, ig.comments(token, item.ig_media_id))
+        if model is not None and not session.scalar(select(TagSet.id).where(TagSet.post_id == post.id)):
+            # Video download for tagging needs media_url from the live API; fake client tags by caption.
+            tags, call = logged_call(
+                session,
+                model,
+                "tag",
+                {"post_id": str(post.id)},
+                "tag_video",
+                creator_id=acct.creator_id,
+                video_path=item.media_url or item.ig_media_id,
+                caption=item.caption,
+            )
+            session.add(
+                TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id)
+            )
+    session.flush()
+    return new
+
+
+def disconnect_and_delete(session: Session, creator: Creator) -> None:
+    """Meta requires a data-deletion route. Deleting the creator cascades to everything they own."""
+    cid = creator.id
+    session.flush()
+    # Posts first: they are reachable by two cascade paths (account and variant).
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == cid).scalar_subquery()
+    session.execute(delete(Post).where(Post.ig_account_id.in_(acct_ids)))
+    session.execute(delete(Creator).where(Creator.id == cid))
+    session.expunge_all()

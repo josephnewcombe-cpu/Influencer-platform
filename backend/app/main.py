@@ -1,0 +1,50 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api import routes
+from app.config import get_settings
+
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if get_settings().jobs == "queue":
+        from app.worker.app import app as worker
+
+        async with worker.open_async():
+            yield
+    else:
+        yield
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Creator testing platform", version="0.1.0", lifespan=lifespan)
+    app.include_router(routes.router, prefix="/api")
+    # Meta redirects the browser here, so these live outside /api too.
+    app.add_api_route("/auth/meta/callback", routes.meta_callback)
+    app.add_api_route("/auth/meta/fake-dialog", routes.fake_dialog)
+
+    if WEB_DIST.exists():
+        app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+
+        @app.exception_handler(StarletteHTTPException)
+        async def spa_fallback(request: Request, exc: StarletteHTTPException):
+            # Unknown non-API GETs get the web app, so deep links like /tests/<id> work.
+            path = request.url.path
+            if exc.status_code == 404 and request.method == "GET" and not path.startswith("/api"):
+                file = WEB_DIST / path.lstrip("/")
+                if path != "/" and file.is_file() and WEB_DIST in file.resolve().parents:
+                    return FileResponse(file)
+                return FileResponse(WEB_DIST / "index.html")
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+
+    return app
+
+
+app = create_app()
