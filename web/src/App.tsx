@@ -21,14 +21,14 @@ import {
 
 function Shell({ title, back, children }: { title: string; back?: string; children: ReactNode }) {
   return (
-    <div className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))]">
-      <header className="mb-5 flex items-center gap-3">
+    <div className="app">
+      <header className="flex items-center gap-3">
         {back && (
-          <Link to={back} className="text-2xl leading-none text-stone-500" aria-label="Back">
+          <Link to={back} className="text-2xl leading-none text-[var(--muted)]" aria-label="Back">
             ‹
           </Link>
         )}
-        <h1 className="text-xl font-semibold">{title}</h1>
+        <h1 className="page-title">{title}</h1>
       </header>
       <div className="space-y-4">{children}</div>
     </div>
@@ -47,7 +47,7 @@ function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 }
 
 function ErrorText({ error }: { error: string | null }) {
-  return error ? <p className="text-sm text-red-700">{error}</p> : null
+  return error ? <p className="text-sm text-[var(--coral)]">{error}</p> : null
 }
 
 const SLOT_LABEL: Record<string, string> = {
@@ -68,7 +68,7 @@ function Welcome({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null)
   return (
     <Shell title="Find your audience faster">
-      <p className="text-stone-600">
+      <p className="text-[var(--muted)]">
         Film once, test several versions as trial reels, and get a plain answer on what to do next.
       </p>
       <div className="card space-y-4">
@@ -83,7 +83,7 @@ function Welcome({ onDone }: { onDone: () => void }) {
               <button
                 key={g}
                 onClick={() => setGoal(g)}
-                className={`rounded-xl border px-2 py-3 text-sm ${goal === g ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
+                className={`rounded-xl border px-2 py-3 text-sm ${goal === g ? 'border-[var(--ink)] bg-[var(--ink)] text-white' : 'border-[var(--hairline)]'}`}
               >
                 {g === 'grow' ? 'Grow' : g === 'sell' ? 'Sell' : 'Brand deals'}
               </button>
@@ -121,12 +121,12 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   if (suggestions)
     return (
       <Shell title="Pick up to three audiences to test">
-        <p className="text-stone-600">Each one becomes a hypothesis. Your first briefs test them against each other.</p>
+        <p className="text-[var(--muted)]">Each one becomes a hypothesis. Your first briefs test them against each other.</p>
         {suggestions.map((s) => (
           <button
             key={s}
             onClick={() => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : p.length < 3 ? [...p, s] : p))}
-            className={`card w-full text-left ${picked.includes(s) ? 'ring-2 ring-stone-900' : ''}`}
+            className={`card w-full text-left ${picked.includes(s) ? 'ring-2 ring-[var(--ink)]' : ''}`}
           >
             {s}
           </button>
@@ -180,7 +180,7 @@ function Connect() {
     <Shell title="Connect Instagram">
       <div className="card space-y-3">
         <p>We publish your variants as trial reels and read their results. You approve every post first.</p>
-        <p className="text-sm text-stone-500">Needs a professional (creator or business) account.</p>
+        <p className="text-sm text-[var(--muted)]">Needs a professional (creator or business) account.</p>
         <button
           className="btn w-full"
           onClick={() =>
@@ -210,6 +210,10 @@ type Audit =
       stand_outs: { post_id: string; caption: string | null; value: number; permalink: string | null }[]
     }
 
+const STAGE_LABEL: Record<string, string> = { explore: 'Searching for a winner', stretch: 'Stretching a winner' }
+
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
   const audit = useLoad(() => api<Audit>('/me/audit'))
@@ -220,8 +224,11 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
   const [idea, setIdea] = useState('')
   const [reading, setReading] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [status, setStatus] = useState('')
   const testAudience = (h: Hypothesis) =>
     api<Concept>('/concepts', { body: { idea: `For ${h.label}`, hypothesis_id: h.id } }).then((c) => nav(`/concepts/${c.id}`))
+  const addConcept = () => api<Concept>('/concepts', { body: { idea } }).then((c) => nav(`/concepts/${c.id}`))
 
   useEffect(() => {
     if (audit.data?.status !== 'waiting') return
@@ -229,20 +236,59 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     return () => clearTimeout(t)
   }, [audit])
 
+  const name = me.display_name || 'You'
+  const ready = audit.data?.status === 'ready' ? audit.data : null
+  const unit = ready
+    ? ready.lead_metric === 'shares_per_reach'
+      ? 'shares'
+      : ready.lead_metric === 'saves_per_reach'
+        ? 'saves'
+        : 'watch-share points'
+    : ''
+  const top = ready?.stand_outs[0]
+  const lift = ready && top && ready.typical > 0 ? top.value / ready.typical : null
+  const liveAudiences = audiences.data?.filter((h) => h.status !== 'dropped')
+
   return (
-    <Shell title={me.display_name ? `Hi ${me.display_name}` : 'Your tests'}>
-      <p className="text-sm text-stone-500">@{me.instagram?.username} · {me.mode === 'explore' ? 'Searching' : 'Stretching a winner'}</p>
+    <main className="app">
+      <header className="topbar">
+        <Link to="/" className="brand" aria-label="Creator testing home">
+          <svg width="24" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M9 7L4 12l5 5" />
+            <path d="M4 12h11a5 5 0 0 0 0-10h-2" />
+            <line x1="4" y1="21" x2="20" y2="21" />
+          </svg>
+          <span className="brand-wordmark">Creator testing</span>
+        </Link>
+
+        <div className="creator-chip">
+          <span className="creator-avatar" aria-hidden="true">
+            {name.charAt(0).toUpperCase()}
+          </span>
+          <div className="creator-meta">
+            <span className="creator-name">{name}</span>
+            {me.instagram && <span className="creator-handle">@{me.instagram.username}</span>}
+          </div>
+        </div>
+      </header>
+
+      <section className="stage-head" aria-label="Current stage">
+        <span className="stage-kicker">Current stage</span>
+        <h1 className="stage-title">{STAGE_LABEL[me.mode] ?? me.mode}</h1>
+      </section>
 
       {alerts.data?.map((a) => (
-        <div key={a.id} className="card bg-amber-50 ring-amber-200">
-          <p>{a.message}</p>
-          <div className="mt-3 flex gap-2">
+        <div key={a.id} className="verdict-panel">
+          <div className="verdict-card">
+            <p className="verdict-copy">{a.message}</p>
+          </div>
+          <div className="audience-actions">
             {a.context.test_id && (
-              <Link to={`/tests/${a.context.test_id}`} className="btn-ghost text-sm">
+              <Link to={`/tests/${a.context.test_id}`} className="btn">
                 Open test
               </Link>
             )}
-            <button className="btn-ghost text-sm" onClick={() => api(`/alerts/${a.id}/resolve`, { method: 'POST' }).then(alerts.reload)}>
+            <button className="btn-ghost" onClick={() => api(`/alerts/${a.id}/resolve`, { method: 'POST' }).then(alerts.reload)}>
               Dismiss
             </button>
           </div>
@@ -250,44 +296,81 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       ))}
 
       {verdicts.data?.map((v) => (
-        <Link key={v.id} to={`/tests/${v.test_id}`} className="card block">
-          <p className="text-sm text-stone-500">Verdict · {v.confidence} confidence</p>
-          <p className="text-lg font-semibold">{CALL_LABEL[v.call] ?? v.call}</p>
-          {v.explanation && <p className="mt-1 text-stone-700">{v.explanation}</p>}
+        <Link key={v.id} to={`/tests/${v.test_id}`} className="verdict-panel" aria-label={`Verdict: ${CALL_LABEL[v.call] ?? v.call}`}>
+          <div className="verdict-badges">
+            <span className={v.call === 'winner' ? 'pill-winner' : 'pill-queued'}>{CALL_LABEL[v.call] ?? v.call}</span>
+            <span className="chip-confidence">{capitalise(v.confidence)} confidence</span>
+          </div>
+          {v.explanation && (
+            <div className="verdict-card">
+              <h2 className="verdict-label">Verdict</h2>
+              <p className="verdict-copy">{v.explanation}</p>
+            </div>
+          )}
         </Link>
       ))}
 
-      <section className="card">
-        <h2 className="mb-2 font-semibold">Your free audit</h2>
-        {!audit.data && <p className="text-stone-500">Loading…</p>}
-        {audit.data?.status === 'waiting' && <p className="text-stone-500">{audit.data.message}</p>}
-        {audit.data?.status === 'ready' && (
-          <>
-            <p className="text-stone-700">
-              Read {audit.data.reels_read} reels. Typically {(audit.data.typical * 1000).toFixed(1)}{' '}
-              {audit.data.lead_metric === 'shares_per_reach' ? 'shares' : audit.data.lead_metric === 'saves_per_reach' ? 'saves' : 'watch-share points'} per
-              1,000 people reached.
-            </p>
-            {audit.data.stand_outs.length > 0 ? (
-              <ul className="mt-3 space-y-2">
-                {audit.data.stand_outs.map((s) => (
-                  <li key={s.post_id} className="rounded-xl bg-stone-100 p-3 text-sm">
-                    <span className="font-medium">{(s.value * 1000).toFixed(1)} per 1,000</span> · {s.caption?.slice(0, 80)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-stone-500">Nothing stands clearly above your usual results yet.</p>
-            )}
-          </>
-        )}
+      <section className="section" aria-labelledby="audit-heading">
+        <div className="section-head">
+          <h2 id="audit-heading" className="section-title">
+            Your free audit
+          </h2>
+          {ready && <span className="section-meta">Read {ready.reels_read} reels</span>}
+        </div>
+
+        <div className="audit-panel">
+          {!audit.data && <p className="audit-unit">Loading…</p>}
+          {audit.data?.status === 'waiting' && <p className="audit-unit">{audit.data.message}</p>}
+          {ready && (
+            <>
+              <div className="audit-stat-row">
+                <div>
+                  <div className="audit-big">{(ready.typical * 1000).toFixed(1)}</div>
+                  <div className="audit-unit">
+                    Typically {(ready.typical * 1000).toFixed(1)} {unit} per 1,000 people reached
+                  </div>
+                </div>
+                {lift !== null && lift > 1 && <span className="badge-lift">{lift.toFixed(1)}x</span>}
+              </div>
+
+              {ready.stand_outs.length > 0 ? (
+                <div className="reels-list" aria-label="Top reels">
+                  {ready.stand_outs.map((s) => {
+                    const row = (
+                      <>
+                        <span className="reel-title">{s.caption ? `“${s.caption.length > 80 ? `${s.caption.slice(0, 80).trimEnd()}…` : s.caption}”` : 'Untitled reel'}</span>
+                        <span className="reel-score">
+                          {(s.value * 1000).toFixed(1)} <span>/ 1,000</span>
+                        </span>
+                      </>
+                    )
+                    return s.permalink ? (
+                      <a key={s.post_id} className="reel-row" href={s.permalink} target="_blank" rel="noreferrer">
+                        {row}
+                      </a>
+                    ) : (
+                      <div key={s.post_id} className="reel-row">
+                        {row}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="audit-unit">Nothing stands clearly above your usual results yet.</p>
+              )}
+            </>
+          )}
+        </div>
       </section>
 
-      <section className="card">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="font-semibold">Audiences</h2>
+      <section className="section" aria-labelledby="audiences-heading">
+        <div className="section-head">
+          <h2 id="audiences-heading" className="section-title">
+            Audiences
+          </h2>
           <button
-            className="text-sm text-stone-500 underline disabled:opacity-40"
+            type="button"
+            className="btn-text-action"
             disabled={reading}
             onClick={() => {
               setReading(true)
@@ -296,92 +379,134 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
                 .finally(() => setReading(false))
             }}
           >
-            {reading ? 'Reading comments…' : 'Re-read comments'}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span>{reading ? 'Reading comments…' : 'Re-read comments'}</span>
           </button>
         </div>
-        {audiences.data?.filter((h) => h.status !== 'dropped').length === 0 && (
-          <p className="text-sm text-stone-500">No audiences yet.</p>
-        )}
-        <ul className="space-y-3">
-          {audiences.data
-            ?.filter((h) => h.status !== 'dropped')
-            .map((h) => (
-              <li key={h.id} className="rounded-xl bg-stone-100 p-3">
-                <p className="font-medium">{h.label}</p>
-                <p className="mt-1 text-sm text-stone-600">
-                  {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
-                  {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
-                  {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
-                  {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
-                </p>
-                <div className="mt-2 flex gap-4 text-sm">
-                  <button className="font-medium underline" onClick={() => testAudience(h)}>
-                    Test this audience
-                  </button>
-                  <button
-                    className="text-stone-500 underline"
-                    onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
-                  >
-                    Not for me
-                  </button>
-                </div>
-              </li>
-            ))}
-        </ul>
+
+        {liveAudiences?.length === 0 && <p className="audience-source">No audiences yet.</p>}
+        <div className="audience-list">
+          {liveAudiences?.map((h) => (
+            <article key={h.id} className="audience-card">
+              <p className="audience-desc">{h.label}</p>
+              <p className="audience-source">
+                {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
+                {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
+                {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
+                {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
+              </p>
+              <div className="audience-actions">
+                <button type="button" className="btn" onClick={() => testAudience(h)}>
+                  Test this audience
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
+                >
+                  Not for me
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
       </section>
 
       {!!playbook.data?.length && (
-        <section className="card">
-          <h2 className="mb-2 font-semibold">Your playbook</h2>
-          <ul className="space-y-2">
-            {playbook.data.map((p) => (
-              <li key={p.id} className="flex gap-2 text-sm">
-                <span
-                  className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                    p.outcome === 'works' ? 'bg-green-100 text-green-800' : 'bg-stone-200 text-stone-700'
-                  }`}
-                >
-                  {p.outcome === 'works' ? 'Works' : p.outcome === 'spent' ? 'Spent' : 'Flat'}
-                </span>
-                <span>{p.finding}</span>
-              </li>
-            ))}
-          </ul>
+        <section className="section" aria-labelledby="playbook-heading">
+          <div className="section-head">
+            <h2 id="playbook-heading" className="section-title">
+              Your playbook
+            </h2>
+          </div>
+          {playbook.data.map((p) => (
+            <div key={p.id} className="playbook-card">
+              <span className={`playbook-tag ${p.outcome === 'works' ? '' : 'is-muted'}`}>
+                {p.outcome === 'works' && (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                )}
+                {p.outcome === 'works' ? 'Works' : p.outcome === 'spent' ? 'Spent' : 'Flat'}
+              </span>
+              <p className="playbook-copy">{p.finding}</p>
+            </div>
+          ))}
         </section>
       )}
 
-      <section className="space-y-2">
-        <h2 className="font-semibold">Concepts</h2>
-        {concepts.data?.map((c) => (
-          <Link key={c.id} to={`/concepts/${c.id}`} className="card flex items-center justify-between">
-            <span>{c.idea}</span>
-            <span className="text-sm text-stone-500">{c.status}</span>
-          </Link>
-        ))}
-        <div className="card space-y-2">
-          <input className="input" placeholder="A new idea to test" value={idea} onChange={(e) => setIdea(e.target.value)} />
-          <button
-            className="btn w-full"
-            disabled={idea.length < 2}
-            onClick={() => api<Concept>('/concepts', { body: { idea } }).then((c) => nav(`/concepts/${c.id}`))}
-          >
-            Add concept
-          </button>
+      <section className="section" aria-labelledby="concepts-heading">
+        <div className="section-head">
+          <h2 id="concepts-heading" className="section-title">
+            Concepts
+          </h2>
         </div>
+
+        {!!concepts.data?.length && (
+          <div className="concepts-list">
+            {concepts.data.map((c) => (
+              <Link key={c.id} to={`/concepts/${c.id}`} className="concept-card">
+                <span className="concept-name">{c.idea}</span>
+                <span className={c.status === 'won' ? 'pill-won' : 'pill-queued'}>{capitalise(c.status)}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        <form
+          className="concept-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (idea.trim().length >= 2) addConcept()
+          }}
+        >
+          <label className="concept-input-wrap" htmlFor="concept-input">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" />
+            </svg>
+            <input
+              id="concept-input"
+              className="concept-input"
+              type="text"
+              placeholder="A new idea to test"
+              autoComplete="off"
+              value={idea}
+              onChange={(e) => setIdea(e.target.value)}
+            />
+          </label>
+          <div className="concept-form-actions">
+            <button type="submit" className="btn" disabled={idea.trim().length < 2}>
+              Add concept
+            </button>
+          </div>
+        </form>
       </section>
 
-      <button
-        className="w-full pt-8 text-sm text-stone-400 underline"
-        onClick={async () => {
-          if (!confirm('Delete your account and all your data? This cannot be undone.')) return
-          await api('/me', { method: 'DELETE' })
-          setCreatorId(null)
-          reloadMe()
-        }}
-      >
-        Delete my data
-      </button>
-    </Shell>
+      <footer className="app-footer">
+        <button
+          type="button"
+          className="delete-link"
+          onClick={async () => {
+            if (!confirmDelete) {
+              setConfirmDelete(true)
+              setStatus('Deletes your account and all your data')
+              return
+            }
+            await api('/me', { method: 'DELETE' })
+            setCreatorId(null)
+            reloadMe()
+          }}
+        >
+          {confirmDelete ? 'Tap again to confirm deletion' : 'Delete my data'}
+        </button>
+        <span className="status-toast" role="status" aria-live="polite">
+          {status}
+        </span>
+      </footer>
+    </main>
   )
 }
 
@@ -414,7 +539,7 @@ function ConceptPage() {
       {data?.tests.map((t) => (
         <Link key={t.id} to={`/tests/${t.id}`} className="card flex justify-between">
           <span>Round {t.round_number}</span>
-          <span className="text-sm text-stone-500">{t.status}</span>
+          <span className="text-sm text-[var(--muted)]">{t.status}</span>
         </Link>
       ))}
       {data?.briefs.map((b) => (
@@ -425,7 +550,7 @@ function ConceptPage() {
       <div className="card space-y-2">
         <p className="font-medium">{data?.status === 'won' ? 'Stretch this winner' : 'Get a filming brief'}</p>
         {data?.status === 'won' && (
-          <p className="text-sm text-stone-500">The next brief stays close to what won and changes one thing at a time.</p>
+          <p className="text-sm text-[var(--muted)]">The next brief stays close to what won and changes one thing at a time.</p>
         )}
         <button className="btn w-full" disabled={busy} onClick={() => newBrief('light')}>
           Quick: one clip, several hooks
@@ -433,7 +558,7 @@ function ConceptPage() {
         <button className="btn-ghost w-full" disabled={busy} onClick={() => newBrief('full')}>
           Full: openers, core, endings (10–15 min)
         </button>
-        {busy && <p className="text-sm text-stone-500">Writing your brief…</p>}
+        {busy && <p className="text-sm text-[var(--muted)]">Writing your brief…</p>}
         <ErrorText error={briefError} />
       </div>
     </Shell>
@@ -464,18 +589,18 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
   const status = slot.clip?.status
   return (
     <div className="card space-y-2">
-      <p className="text-sm font-medium text-stone-500">
+      <p className="text-sm font-medium text-[var(--muted)]">
         {SLOT_LABEL[slot.kind] ?? slot.kind} {slot.kind !== 'core' && slot.kind !== 'light_clip' ? slot.position + 1 : ''}
       </p>
       <p>{slot.instruction}</p>
-      {status === 'ready' && <p className="text-sm text-green-700">Uploaded ✓</p>}
-      {status === 'rejected' && <p className="text-sm text-red-700">{slot.clip?.reject_reason}</p>}
+      {status === 'ready' && <p className="text-sm text-[var(--emerald)]">Uploaded ✓</p>}
+      {status === 'rejected' && <p className="text-sm text-[var(--coral)]">{slot.clip?.reject_reason}</p>}
       {pct !== null ? (
         <div>
-          <div className="h-2 overflow-hidden rounded bg-stone-200">
-            <div className="h-full bg-stone-900 transition-all" style={{ width: `${pct}%` }} />
+          <div className="h-2 overflow-hidden rounded bg-[var(--hairline)]">
+            <div className="h-full bg-[var(--ink)] transition-all" style={{ width: `${pct}%` }} />
           </div>
-          <p className="mt-1 text-sm text-stone-500">
+          <p className="mt-1 text-sm text-[var(--muted)]">
             {waiting ? 'Connection dropped. Picking up where it left off…' : `Uploading ${pct}%`}
           </p>
         </div>
@@ -501,7 +626,7 @@ function BriefPage() {
       <ErrorText error={error} />
       {data?.format === 'light' && (
         <div className="card">
-          <p className="mb-2 text-sm font-medium text-stone-500">Hooks we'll test on screen</p>
+          <p className="mb-2 text-sm font-medium text-[var(--muted)]">Hooks we'll test on screen</p>
           <ul className="list-disc space-y-1 pl-5">
             {data.hooks.map((h) => (
               <li key={h}>{h}</li>
@@ -579,15 +704,24 @@ function TestPage() {
   return (
     <Shell title={`Round ${test.round_number}`} back={`/concepts/${test.concept_id}`}>
       {test.verdict && (
-        <div className="card">
-          <p className="text-sm text-stone-500">Verdict · {test.verdict.confidence} confidence</p>
-          <p className="text-lg font-semibold">{CALL_LABEL[test.verdict.call] ?? test.verdict.call}</p>
-          {test.verdict.explanation && <p className="mt-1 text-stone-700">{test.verdict.explanation}</p>}
+        <div className="verdict-panel">
+          <div className="verdict-badges">
+            <span className={test.verdict.call === 'winner' ? 'pill-winner' : 'pill-queued'}>
+              {CALL_LABEL[test.verdict.call] ?? test.verdict.call}
+            </span>
+            <span className="chip-confidence">{capitalise(test.verdict.confidence)} confidence</span>
+          </div>
+          {test.verdict.explanation && (
+            <div className="verdict-card">
+              <h2 className="verdict-label">Verdict</h2>
+              <p className="verdict-copy">{test.verdict.explanation}</p>
+            </div>
+          )}
         </div>
       )}
 
       {test.status === 'paused' && (
-        <div className="card space-y-2 bg-amber-50 ring-amber-200">
+        <div className="card space-y-2 bg-[var(--lime-soft)]">
           <p>This test is paused ({test.paused_reason?.replaceAll('_', ' ')}).</p>
           <button
             className="btn w-full"
@@ -606,7 +740,7 @@ function TestPage() {
 
       {building && (
         <div className="card space-y-2">
-          <p className="text-sm font-medium text-stone-500">On-screen text style (same for every variant)</p>
+          <p className="text-sm font-medium text-[var(--muted)]">On-screen text style (same for every variant)</p>
           <div className="grid grid-cols-3 gap-2">
             {STYLES.map((s) => (
               <button
@@ -614,7 +748,7 @@ function TestPage() {
                 aria-pressed={test.text_style === s.id}
                 onClick={() => test.text_style !== s.id && act(api<TestT>(`/tests/${id}/text-style`, { body: { style: s.id } }))}
                 className={`flex h-16 items-center justify-center rounded-xl bg-gradient-to-br from-stone-400 to-stone-600 text-sm ${
-                  test.text_style === s.id ? 'ring-2 ring-stone-900 ring-offset-2' : ''
+                  test.text_style === s.id ? 'ring-2 ring-[var(--ink)] ring-offset-2' : ''
                 }`}
               >
                 <span className={s.sample}>{s.name}</span>
@@ -656,10 +790,10 @@ function TestPage() {
       )}
 
       <div className="card">
-        <p className="mb-2 text-sm font-medium text-stone-500">
+        <p className="mb-2 text-sm font-medium text-[var(--muted)]">
           {building ? `${approved} of ${test.variants.length} approved` : `Status: ${test.status}`}
         </p>
-        <ul className="divide-y divide-stone-100">
+        <ul className="divide-y divide-[var(--hairline-soft)]">
           {test.variants.map((v, i) => (
             <li key={v.id}>
               <button
@@ -667,9 +801,9 @@ function TestPage() {
                 disabled={!building || !!v.approved_at}
                 onClick={() => setFocus(v.id)}
               >
-                <span className="w-5 shrink-0 text-sm text-stone-400">{i + 1}</span>
+                <span className="w-5 shrink-0 text-sm text-[var(--subtle)]">{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate">{v.recipe.hook_text}</span>
-                <span className="shrink-0 text-sm text-stone-500">
+                <span className="shrink-0 text-sm text-[var(--muted)]">
                   {v.publish
                     ? `${v.publish.status} · ${new Date(v.publish.scheduled_for).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${v.publish.as_trial ? '' : ' · ordinary'}`
                     : v.approved_at
@@ -687,7 +821,7 @@ function TestPage() {
       {building && (
         <div className="card space-y-3">
           <p className="font-medium">Schedule</p>
-          <p className="text-sm text-stone-500">Variants go out as trial reels at about the same time each day, in random order.</p>
+          <p className="text-sm text-[var(--muted)]">Variants go out as trial reels at about the same time each day, in random order.</p>
           <div className="grid grid-cols-2 gap-2">
             <input type="date" className="input" value={start} onChange={(e) => setStart(e.target.value)} />
             <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
@@ -723,7 +857,7 @@ function ReviewCard(props: {
   const [busy, setBusy] = useState(false)
   return (
     <div className="card space-y-3">
-      <div className="flex items-center justify-between text-sm text-stone-500">
+      <div className="flex items-center justify-between text-sm text-[var(--muted)]">
         <span>
           Variant {props.position} of {props.total}
         </span>
@@ -740,7 +874,7 @@ function ReviewCard(props: {
           className="mx-auto aspect-[9/16] max-h-[60dvh] rounded-xl bg-black"
         />
       ) : (
-        <div className="mx-auto flex aspect-[9/16] max-h-[60dvh] items-center justify-center rounded-xl bg-stone-200 text-stone-500">
+        <div className="mx-auto flex aspect-[9/16] max-h-[60dvh] items-center justify-center rounded-xl bg-[var(--hairline)] text-[var(--muted)]">
           Rendering…
         </div>
       )}
@@ -769,7 +903,7 @@ function ReviewCard(props: {
         </div>
       ) : (
         <button className="block w-full text-left font-medium" onClick={() => setEditing(true)}>
-          “{v.recipe.hook_text}” <span className="text-sm font-normal text-stone-400 underline">edit</span>
+          “{v.recipe.hook_text}” <span className="text-sm font-normal text-[var(--subtle)] underline">edit</span>
         </button>
       )}
       <div>
