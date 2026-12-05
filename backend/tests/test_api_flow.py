@@ -51,7 +51,7 @@ def test_full_loop(client, session, tmp_path):
     accounts.ingest_back_catalogue(session, acct, ig, get_cipher())
     audit = client.get("/api/me/audit", headers=me).json()
     assert audit["status"] == "ready" and audit["reels_read"] == 20
-    assert client.get("/api/me", headers=me).json()["instagram"]["username"] == "tester"
+    assert client.get("/api/me", headers=me).json()["instagram"]["username"].startswith("tester-")
 
     # Concept -> light brief -> two takes uploaded
     concept = client.post(

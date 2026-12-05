@@ -118,7 +118,9 @@ class GraphInstagramClient:
     def account(self, token: str) -> AccountInfo:
         # VERIFY: how Unified Login exposes the IG user id for the signed-in account.
         me = self._call("GET", "me", token, fields="id,username,followers_count")
-        return AccountInfo(me["id"], me.get("username", ""), int(me.get("followers_count", 0)))
+        # VERIFY: which id Meta's data-deletion callback sends for this login. Callbacks are matched
+        # against both the stored meta_user_id and the Instagram account id.
+        return AccountInfo(me["id"], me.get("username", ""), int(me.get("followers_count", 0)), me.get("id"))
 
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []

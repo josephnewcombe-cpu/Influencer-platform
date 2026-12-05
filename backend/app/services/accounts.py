@@ -17,6 +17,7 @@ from app.models import (
     Comment,
     Creator,
     IgAccount,
+    LoginToken,
     MetricSnapshot,
     Post,
     SnapshotAge,
@@ -31,24 +32,71 @@ class AccountUnavailable(Exception):
     pass
 
 
-def connect_account(
-    session: Session, creator: Creator, code: str, ig: InstagramClient, cipher: TokenCipher
-) -> IgAccount:
-    token, expires = ig.exchange_code(code)
-    info = ig.account(token)
+def _attach(
+    session: Session, creator: Creator | None, token: str, expires: datetime, info, cipher: TokenCipher, allow_new: bool
+) -> IgAccount | None:
     acct = session.scalar(select(IgAccount).where(IgAccount.ig_user_id == info.ig_user_id))
     if acct is None:
+        if creator is None:
+            if not allow_new:
+                return None
+            creator = Creator(display_name=info.username or None)
+            session.add(creator)
+            session.flush()
         acct = IgAccount(creator_id=creator.id, ig_user_id=info.ig_user_id)
         session.add(acct)
-    elif acct.creator_id != creator.id:
+    elif creator is not None and acct.creator_id != creator.id:
         raise AccountUnavailable("This Instagram account is connected to another creator.")
     acct.username = info.username
+    acct.meta_user_id = info.meta_user_id or acct.meta_user_id
     acct.followers_count = info.followers_count
     acct.token_ciphertext = cipher.encrypt(token)
     acct.token_expires_at = expires
     acct.disconnected_at = None
     session.flush()
     return acct
+
+
+def connect_account(
+    session: Session, creator: Creator, code: str, ig: InstagramClient, cipher: TokenCipher
+) -> IgAccount:
+    """A signed-in creator connects their Instagram account."""
+    token, expires = ig.exchange_code(code)
+    return _attach(session, creator, token, expires, ig.account(token), cipher, allow_new=True)
+
+
+def sign_in_with_instagram(
+    session: Session, code: str, ig: InstagramClient, cipher: TokenCipher, allow_new: bool
+) -> IgAccount | None:
+    """Instagram login as app sign-in: the account's owner is who is signing in.
+
+    An account we have not seen starts a new creator when sign-up is open; otherwise None.
+    """
+    token, expires = ig.exchange_code(code)
+    return _attach(session, None, token, expires, ig.account(token), cipher, allow_new=allow_new)
+
+
+def accounts_for_meta_user(session: Session, user_id: str) -> list[IgAccount]:
+    """Accounts a Meta callback refers to. Meta sends its app-scoped user id."""
+    return list(
+        session.scalars(
+            select(IgAccount).where((IgAccount.meta_user_id == user_id) | (IgAccount.ig_user_id == user_id))
+        )
+    )
+
+
+def deauthorise(session: Session, acct: IgAccount) -> None:
+    """The person removed the app inside Instagram: stop using the token straight away."""
+    acct.token_ciphertext = None
+    acct.token_expires_at = None
+    acct.disconnected_at = datetime.now(UTC)
+    raise_alert(
+        session,
+        acct.creator_id,
+        "instagram_disconnected",
+        "Instagram was disconnected, so publishing and results are paused. Connect it again to carry on.",
+        account_id=acct.id,
+    )
 
 
 def token_for(
@@ -158,12 +206,18 @@ def ingest_back_catalogue(
     return new
 
 
-def disconnect_and_delete(session: Session, creator: Creator) -> None:
-    """Meta requires a data-deletion route. Deleting the creator cascades to everything they own."""
+def disconnect_and_delete(session: Session, creator: Creator, storage=None) -> None:
+    """Meta requires a data-deletion route. Deleting the creator cascades to everything they own,
+    and their clips and renders are removed from storage."""
     cid = creator.id
     session.flush()
+    if creator.email:
+        session.execute(delete(LoginToken).where(LoginToken.email == creator.email))
     # Posts first: they are reachable by two cascade paths (account and variant).
     acct_ids = select(IgAccount.id).where(IgAccount.creator_id == cid).scalar_subquery()
     session.execute(delete(Post).where(Post.ig_account_id.in_(acct_ids)))
     session.execute(delete(Creator).where(Creator.id == cid))
     session.expunge_all()
+    if storage is not None:
+        for prefix in (f"clips/{cid}/", f"renders/{cid}/"):
+            storage.delete_prefix(prefix)

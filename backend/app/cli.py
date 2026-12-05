@@ -1,6 +1,7 @@
 """Command-line tools.
 
 python -m app.cli backtest <creator-id>     replay the verdict rules over a creator's history
+python -m app.cli migrate                   bring the database up to date (run on every deploy)
 python -m app.cli simulate                  false-winner and detection rates under pure luck
 """
 
@@ -9,6 +10,30 @@ from __future__ import annotations
 import argparse
 import json
 import uuid
+
+
+def migrate() -> None:
+    """Apply the app's migrations, and the job queue's own tables the first time."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    from app.db import get_engine
+    from app.worker.app import app as worker
+
+    backend = Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend / "migrations"))
+    command.upgrade(cfg, "head")
+    with get_engine().connect() as conn:
+        has_queue = conn.scalar(text("select to_regclass('procrastinate_jobs')")) is not None
+    if not has_queue:
+        with worker.open():
+            worker.schema_manager.apply_schema()
+        print("job queue tables created")
+    print("database is up to date")
 
 
 def main() -> None:
@@ -22,7 +47,12 @@ def main() -> None:
     s.add_argument("--reach", type=int, default=1000)
     s.add_argument("--history", type=int, default=20)
     s.add_argument("--trials", type=int, default=1000)
+    sub.add_parser("migrate")
     args = parser.parse_args()
+
+    if args.cmd == "migrate":
+        migrate()
+        return
 
     if args.cmd == "simulate":
         from app.domain.backtest import simulate_false_winner_rate as sim

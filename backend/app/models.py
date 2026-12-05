@@ -182,6 +182,19 @@ class Creator(Base):
     hypotheses: Mapped[list[AudienceHypothesis]] = relationship(back_populates="creator")
 
 
+class LoginToken(Base):
+    """A single-use emailed sign-in link. Only a hash of the token is stored."""
+
+    __tablename__ = "login_token"
+
+    id: Mapped[uuid.UUID] = _uuid()
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class IgAccount(Base):
     __tablename__ = "ig_account"
 
@@ -190,6 +203,8 @@ class IgAccount(Base):
     ig_user_id: Mapped[str] = mapped_column(String(64), unique=True)
     timezone: Mapped[str] = mapped_column(String(64), default="Europe/London")
     username: Mapped[str | None] = mapped_column(String(64))
+    # Meta's app-scoped user id: what its data-deletion and deauthorise callbacks identify people by.
+    meta_user_id: Mapped[str | None] = mapped_column(String(64), index=True)
     followers_count: Mapped[int | None] = mapped_column(Integer)
     token_ciphertext: Mapped[bytes | None] = mapped_column()
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

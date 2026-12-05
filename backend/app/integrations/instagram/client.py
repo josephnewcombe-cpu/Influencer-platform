@@ -51,6 +51,8 @@ class AccountInfo:
     ig_user_id: str
     username: str
     followers_count: int
+    # Meta's app-scoped user id, when it differs from the Instagram account id.
+    meta_user_id: str | None = None
 
 
 @dataclass

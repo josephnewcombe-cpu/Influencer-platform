@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import random
 from dataclasses import dataclass, field
@@ -110,11 +111,14 @@ class FakeInstagramClient:
         return f"/auth/meta/fake-dialog?state={state}"
 
     def exchange_code(self, code: str):
-        token, acct = self.add_account(code or "tester")
-        # Same back catalogue the worker process would rebuild for this token.
-        self.tokens.pop(token)
-        self.accounts.pop(acct.ig_user_id)
-        self._acct(token).username = code or "tester"
+        # The same login name is always the same Instagram account, so signing in again finds
+        # it. Each login starts from the back catalogue the worker process would rebuild.
+        name = code or "tester"
+        ig_id = "17" + str(int(hashlib.sha256(name.encode()).hexdigest()[:12], 16))
+        token = f"tok-{ig_id}"
+        self.tokens.pop(token, None)
+        self.accounts.pop(ig_id, None)
+        self._acct(token).username = name
         return token, datetime.now(UTC) + timedelta(days=60)
 
     def refresh_token(self, token: str):
@@ -123,7 +127,7 @@ class FakeInstagramClient:
 
     def account(self, token):
         a = self._acct(token)
-        return AccountInfo(a.ig_user_id, a.username, a.followers_count)
+        return AccountInfo(a.ig_user_id, a.username, a.followers_count, f"meta-{a.ig_user_id}")
 
     def list_reels(self, token, ig_user_id, limit=50):
         return list(self._acct(token).media)[-limit:]

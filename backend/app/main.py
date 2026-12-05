@@ -1,13 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import routes
+from app.api import auth, routes
 from app.config import get_settings
 from app.integrations.gemini import ModelError
 
@@ -30,9 +31,27 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Creator testing platform", version="0.1.0", lifespan=lifespan)
     app.include_router(routes.router, prefix="/api")
-    # Meta redirects the browser here, so these live outside /api too.
-    app.add_api_route("/auth/meta/callback", routes.meta_callback)
-    app.add_api_route("/auth/meta/fake-dialog", routes.fake_dialog)
+    app.include_router(auth.router, prefix="/api")
+    # Meta sends the browser (and its own callbacks) here, so these live outside /api too.
+    app.add_api_route("/auth/meta/callback", auth.meta_callback)
+    app.add_api_route("/auth/meta/fake-dialog", auth.fake_dialog)
+    app.add_api_route("/auth/meta/data-deletion", auth.meta_data_deletion, methods=["POST"])
+    app.add_api_route("/auth/meta/deauthorize", auth.meta_deauthorize, methods=["POST"])
+
+    @app.middleware("http")
+    async def same_origin_writes(request: Request, call_next):
+        """Refuse writes a browser sends from another site. The session cookie is SameSite=Lax,
+        which already keeps it off cross-site POSTs; this is a second lock on the same door.
+        Requests with no Origin (Meta's callbacks, scripts, the worker) are not browsers."""
+        origin = request.headers.get("origin")
+        if origin and request.method not in ("GET", "HEAD", "OPTIONS"):
+            allowed = {urlsplit(get_settings().public_base_url).netloc, request.headers.get("host")}
+            if urlsplit(origin).netloc not in allowed:
+                return JSONResponse({"detail": "Cross-site request refused."}, status_code=403)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
     @app.exception_handler(ModelError)
     async def model_unavailable(_: Request, exc: ModelError):

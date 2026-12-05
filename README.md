@@ -23,7 +23,7 @@ This repository holds one Python backend (web API and background worker from the
 | Playbook | Releasing a verdict records what worked, what stayed flat and what is spent. A winner switches the creator to stretch mode, and the next brief on that concept keeps the winning hook as a control and varies it one thing at a time. Fatigue or a pivot returns them to explore mode. |
 | AI model | Gemini over REST behind `ModelClient`: audience suggestions, briefs, captions, video tagging (the opening seconds are sampled at a higher frame rate), comment grouping and verdict wording. Every call is logged with its prompt version and token use. An offline stand-in is the default. |
 
-Not built yet: the Cloud Storage and Cloud KMS adapters, the difference check on tagged variants, a review console UI (the API exists), real sign-in, and the deploy pipeline.
+Not built yet: the difference check on tagged variants and a review console UI (the API exists). Instagram tokens are encrypted with a key held in Secret Manager rather than Cloud KMS, which is simpler to run and can be swapped behind the same interface later.
 
 ## How verdicts are calibrated
 
@@ -62,8 +62,7 @@ docker compose up -d db
 cd backend
 cp .env.example .env          # then set CTP_TOKEN_ENCRYPTION_KEY (command in the file)
 uv sync
-uv run alembic upgrade head
-PYTHONPATH=. uv run procrastinate --app=app.worker.app.app schema --apply
+PYTHONPATH=. uv run python -m app.cli migrate   # app tables, plus the job queue's the first time
 
 # terminal 1: API
 uv run uvicorn app.main:app --reload --port 8000
@@ -73,9 +72,40 @@ PYTHONPATH=. uv run procrastinate --app=app.worker.app.app worker
 cd ../web && npm install && npm run dev
 ```
 
-With `CTP_INSTAGRAM_MODE=fake`, "Continue with Instagram" connects a stand-in account with twelve old reels and some sample comments, so the audit, audiences, briefs, uploads, renders and scheduling can all be clicked through.
+Sign in with any email: with no mail server configured, the "check your email" screen shows the sign-in link itself. With `CTP_INSTAGRAM_MODE=fake`, "Continue with Instagram" connects a stand-in account with twelve old reels and some sample comments, so the audit, audiences, briefs, uploads, renders and scheduling can all be clicked through.
 
 To use Gemini instead of the offline stand-in, set `CTP_MODEL_MODE=live` and `CTP_GEMINI_API_KEY` in `backend/.env`. That file is gitignored; never commit the key.
+
+## Sign-in
+
+- **Creators** sign in with a single-use emailed link (15 minutes, stored only as a hash) or with Instagram. Either way the browser holds a signed, HttpOnly, SameSite=Lax session cookie; there are no passwords. Writes from another site are refused.
+- **Instagram as sign-in.** The first Meta login creates the creator (when sign-up is open) and later logins find them by Instagram account. The login state is signed and tied to the browser by a cookie, so nothing is kept in server memory.
+- **Pilot list.** With `CTP_SIGNUP=invite`, only emails a reviewer has invited can sign in: `POST /api/review/invites {"email": ...}`. The sign-in form answers the same either way, so it cannot be used to find out who is on the list.
+- **Reviewers** are people whose email is in `CTP_REVIEWER_EMAILS`. They sign in like anyone else and can then use the `/api/review/...` routes. `CTP_ADMIN_TOKEN` is an optional extra for scripts.
+- **Meta's callbacks.** `POST /auth/meta/data-deletion` and `POST /auth/meta/deauthorize` verify Meta's signed request with the app secret. Deletion removes the creator, everything they own and their media, and returns the confirmation page Meta asks for (`/deletion?code=...`).
+- Outside production, tests and scripts can still act as a creator with an `X-Creator-Id` header. In production that header is ignored.
+
+## Hosting on Google Cloud
+
+Two Cloud Run services from one image, Cloud SQL for Postgres, a private Cloud Storage bucket and Secret Manager. Region `europe-west2` (London) unless you change it.
+
+```bash
+gcloud auth login
+cp deploy/config.env.example deploy/config.env    # project id, reviewer emails, mail settings
+./deploy/setup.sh     # once: database, bucket, service identities, secrets
+./deploy/deploy.sh    # every release: build, migrate, roll out
+```
+
+- **Secrets** live only in Secret Manager: the database URL, the token encryption key, the session secret, the Gemini key, the SMTP password and the Meta app secret. `setup.sh` generates the first three and asks for the rest at a hidden prompt, so no secret is ever in a file, a command line or the repository. Change one later with `./deploy/set-secret.sh <name>`.
+- **Web** (`ctp-web`) is public and scales to zero.
+- **Worker** (`ctp-worker`) is private and also scales to zero. Instead of a process that runs forever, it is an HTTP service that drains the job queue when called (`app/worker/http.py`): Cloud Scheduler calls it every minute for publishing and collection, and the web app calls it the moment it queues a render or an ingest. Jobs interrupted by an instance stopping are put back in the queue.
+- **Media** never passes through the web app. The phone uploads straight to the bucket over a resumable upload link, and previews, FFmpeg and Instagram's fetch at publish time all use short-lived signed links. The services sign those as themselves, so there is no key file.
+- **Database** is the one always-on cost (the smallest Cloud SQL instance). Migrations run as a Cloud Run job on every deploy.
+- The app refuses to start in production with development defaults (weak session secret, no token key, no real mail, non-https address).
+
+Instagram stays on the stand-in until the Meta app exists; hosted, the stand-in cannot be used to sign in, only to connect a pretend account after an email sign-in. To go live: set `META_APP_ID` and `INSTAGRAM_MODE=live` in `deploy/config.env`, run `./deploy/set-secret.sh ctp-meta-app-secret`, and deploy. `deploy.sh` prints the three addresses the Meta app settings need.
+
+The deploy scripts and the Cloud Storage code path have not yet been run against a real project; expect small fixes on the first deploy.
 
 ## Tests
 
@@ -85,7 +115,7 @@ cd backend
 CTP_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ctp_test uv run pytest
 ```
 
-The suite runs the real migrations, the verdict rules and their calibration, the combination picker, FFmpeg renders, every publishing failure path, the collector, resumable uploads, audience detection, the playbook and stretch loop, and the whole flow through the HTTP API. It uses the offline model stand-in, so it needs no key.
+The suite runs the real migrations, the verdict rules and their calibration, the combination picker, FFmpeg renders, every publishing failure path, the collector, resumable uploads, sign-in and sessions, Meta's callbacks, audience detection, the playbook and stretch loop, and the whole flow through the HTTP API. It uses the offline model stand-in, so it needs no key.
 
 ## Layout
 
@@ -93,12 +123,14 @@ The suite runs the real migrations, the verdict rules and their calibration, the
 backend/app/
   models.py                 data model
   domain/                   pure logic: verdict engine, back-test, combination picker, schedule, recipe, tags, FFmpeg render
-  integrations/             Instagram (live and stand-in), model client and Gemini, token encryption, media storage
+  integrations/             Instagram (live and stand-in), model client and Gemini, token encryption, media storage (disk or Cloud Storage), mail
   services/                 accounts and ingest, builder, publisher, collector, verdicts, audience, playbook, backtest
-  cli.py                    simulate and backtest commands
-  worker/                   Postgres-backed job queue (Procrastinate) and periodic jobs
+  cli.py                    migrate, simulate and backtest commands
+  worker/                   Postgres-backed job queue (Procrastinate), periodic jobs, and the wake-on-call service for Cloud Run
+  api/auth.py               sign-in, sessions, Meta login and Meta's callbacks
   api/routes.py             HTTP API for the web app and the review console
 backend/migrations/         Alembic
 web/                        React, Vite and Tailwind phone web app, served by the backend in production
+deploy/                     Google Cloud setup and deploy scripts
 Dockerfile                  one image for the Cloud Run web and worker services
 ```

@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Link, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { BrowserRouter, Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   api,
-  getCreatorId,
-  setCreatorId,
   upload,
   type Alert,
   type Brief,
@@ -62,19 +60,194 @@ const CALL_LABEL: Record<string, string> = { winner: 'Winner', keep_testing: 'Ke
 
 // ---------- start ----------
 
-function Welcome({ onDone }: { onDone: () => void }) {
-  const [name, setName] = useState('')
-  const [goal, setGoal] = useState<'grow' | 'sell' | 'brand'>('grow')
+// What the sign-in screen says when a trip to Instagram or an emailed link comes back.
+const NOTICES: Record<string, string> = {
+  'signin=uninvited': "That Instagram account isn't on the pilot yet. Sign in with the email we invited instead.",
+  'connect=expired': 'That took too long, so we stopped for safety. Try again.',
+  'connect=cancelled': 'Instagram was not connected. You can try again whenever you like.',
+  'connect=taken': 'That Instagram account is already connected to a different sign-in.',
+  'connect=failed': "Instagram didn't answer properly. Try again in a minute.",
+}
+
+function useNotice() {
+  const [notice] = useState(() => {
+    const q = window.location.search.slice(1)
+    const text = NOTICES[q] ?? null
+    if (q.startsWith('connect=') || q.startsWith('signin=')) window.history.replaceState(null, '', '/')
+    return text
+  })
+  return notice
+}
+
+function Notice({ text }: { text: string | null }) {
+  return text ? <p className="rounded-xl bg-amber-50 p-3 text-sm ring-1 ring-amber-200">{text}</p> : null
+}
+
+function SignIn() {
+  const [email, setEmail] = useState('')
+  const [sent, setSent] = useState<{ dev_link?: string } | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const options = useLoad(() => api<{ instagram: boolean; invite_only: boolean }>('/auth/options'))
+  const notice = useNotice()
+
+  if (sent)
+    return (
+      <Shell title="Check your email">
+        <div className="card space-y-3">
+          <p>
+            If <b>{email}</b> is on the list, a sign-in link is on its way. It works once and lasts 15 minutes.
+          </p>
+          <p className="text-sm text-stone-500">Open it on this phone. Nothing after a minute? Check spam, then try again.</p>
+          {sent.dev_link && (
+            <a className="btn w-full" href={sent.dev_link}>
+              Open the link (development only)
+            </a>
+          )}
+          <button className="btn-ghost w-full" onClick={() => setSent(null)}>
+            Use a different email
+          </button>
+        </div>
+      </Shell>
+    )
+
   return (
     <Shell title="Find your audience faster">
       <p className="text-stone-600">
         Film once, test several versions as trial reels, and get a plain answer on what to do next.
       </p>
+      <Notice text={notice} />
+      <form
+        className="card space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError(null)
+          try {
+            setSent(await api<{ dev_link?: string }>('/auth/email/start', { body: { email } }))
+          } catch (err) {
+            setError((err as Error).message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <div>
+          <label className="label" htmlFor="email">
+            Your email
+          </label>
+          <input
+            id="email"
+            className="input"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+        <button className="btn w-full" disabled={busy || !email.includes('@')}>
+          {busy ? 'Sending…' : 'Email me a sign-in link'}
+        </button>
+        <p className="text-sm text-stone-500">
+          No password. {options.data?.invite_only ? 'The pilot is invite-only for now.' : 'New here? This also creates your account.'}
+        </p>
+        <ErrorText error={error} />
+      </form>
+      {options.data?.instagram && (
+        <button
+          className="btn-ghost w-full"
+          onClick={() =>
+            api<{ url: string }>('/auth/meta/login').then(
+              (r) => (window.location.href = r.url),
+              (e) => setError(e.message),
+            )
+          }
+        >
+          Continue with Instagram
+        </button>
+      )}
+    </Shell>
+  )
+}
+
+// Landing page for the emailed link. The token is sent by a button-free POST from this page,
+// not by merely loading the address, so a mail scanner that previews links cannot use it up.
+function SignInLink({ onDone }: { onDone: () => void }) {
+  const [params] = useSearchParams()
+  const nav = useNavigate()
+  const [error, setError] = useState<string | null>(null)
+  const token = params.get('token')
+  useEffect(() => {
+    if (!token) return
+    let cancelled = false
+    api('/auth/email/verify', { body: { token } }).then(
+      () => {
+        if (cancelled) return
+        nav('/', { replace: true })
+        onDone()
+      },
+      (e) => !cancelled && setError(e.message),
+    )
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token])
+  if (!token || error)
+    return (
+      <Shell title="That link didn't work">
+        <div className="card space-y-3">
+          <p>{error ?? 'The sign-in link is incomplete.'}</p>
+          <a className="btn w-full" href="/">
+            Get a new link
+          </a>
+        </div>
+      </Shell>
+    )
+  return (
+    <Shell title="Signing you in…">
+      <p className="text-stone-500">One moment.</p>
+    </Shell>
+  )
+}
+
+function DeletionStatus() {
+  const [params] = useSearchParams()
+  const status = useLoad(() => api<{ completed_on: string }>(`/auth/deletion-status?code=${encodeURIComponent(params.get('code') ?? '')}`))
+  return (
+    <Shell title="Data deletion">
+      <div className="card space-y-2">
+        {status.data ? (
+          <>
+            <p>Your data has been deleted.</p>
+            <p className="text-sm text-stone-500">
+              Completed on {status.data.completed_on}. That covers your account, your connected Instagram details, your clips
+              and every result we held.
+            </p>
+          </>
+        ) : (
+          <p>{status.error ? "We don't recognise that confirmation code." : 'Checking…'}</p>
+        )}
+      </div>
+    </Shell>
+  )
+}
+
+function Profile({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState('')
+  const [goal, setGoal] = useState<'grow' | 'sell' | 'brand'>('grow')
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <Shell title="Welcome">
       <div className="card space-y-4">
         <div>
-          <label className="label">Your name</label>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          <label className="label" htmlFor="name">
+            Your name
+          </label>
+          <input id="name" className="input" autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div>
           <span className="label">What are you after?</span>
@@ -92,15 +265,8 @@ function Welcome({ onDone }: { onDone: () => void }) {
         </div>
         <button
           className="btn w-full"
-          onClick={async () => {
-            try {
-              const r = await api<{ id: string }>('/creators', { body: { display_name: name || null, goal } })
-              setCreatorId(r.id)
-              onDone()
-            } catch (e) {
-              setError((e as Error).message)
-            }
-          }}
+          disabled={name.trim().length < 1}
+          onClick={() => api('/me', { method: 'PATCH', body: { display_name: name, goal } }).then(onDone, (e) => setError(e.message))}
         >
           Start
         </button>
@@ -176,8 +342,10 @@ function Onboarding({ onDone }: { onDone: () => void }) {
 
 function Connect() {
   const [error, setError] = useState<string | null>(null)
+  const notice = useNotice()
   return (
     <Shell title="Connect Instagram">
+      <Notice text={notice} />
       <div className="card space-y-3">
         <p>We publish your variants as trial reels and read their results. You approve every post first.</p>
         <p className="text-sm text-stone-500">Needs a professional (creator or business) account.</p>
@@ -212,6 +380,7 @@ type Audit =
 
 function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
+  useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const concepts = useLoad(() => api<Concept[]>('/concepts'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
@@ -370,17 +539,24 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         </div>
       </section>
 
-      <button
-        className="w-full pt-8 text-sm text-stone-400 underline"
-        onClick={async () => {
-          if (!confirm('Delete your account and all your data? This cannot be undone.')) return
-          await api('/me', { method: 'DELETE' })
-          setCreatorId(null)
-          reloadMe()
-        }}
-      >
-        Delete my data
-      </button>
+      <footer className="space-y-2 pt-8 text-center text-sm text-stone-400">
+        {me.email && <p>Signed in as {me.email}</p>}
+        <p className="space-x-4">
+          <button className="underline" onClick={() => api('/auth/logout', { method: 'POST' }).then(reloadMe)}>
+            Sign out
+          </button>
+          <button
+            className="underline"
+            onClick={async () => {
+              if (!confirm('Delete your account and all your data? This cannot be undone.')) return
+              await api('/me', { method: 'DELETE' })
+              reloadMe()
+            }}
+          >
+            Delete my data
+          </button>
+        </p>
+      </footer>
     </Shell>
   )
 }
@@ -802,24 +978,30 @@ function ReviewCard(props: {
 function Root() {
   const [me, setMe] = useState<Me | null | 'none'>(null)
   const loadMe = useCallback(() => {
-    if (!getCreatorId()) return setMe('none')
-    api<Me>('/me').then(setMe, () => {
-      setCreatorId(null)
-      setMe('none')
-    })
+    api<Me>('/me').then(setMe, () => setMe('none'))
   }, [])
   useEffect(loadMe, [loadMe])
 
-  if (me === null) return null
-  if (me === 'none') return <Welcome onDone={loadMe} />
-  if (!me.onboarding?.viewer) return <Onboarding onDone={loadMe} />
-  if (!me.instagram) return <Connect />
+  const signedIn = () => {
+    if (me === null) return null
+    if (me === 'none') return <SignIn />
+    if (!me.display_name) return <Profile onDone={loadMe} />
+    if (!me.onboarding?.viewer) return <Onboarding onDone={loadMe} />
+    if (!me.instagram) return <Connect />
+    return (
+      <Routes>
+        <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
+        <Route path="/concepts/:id" element={<ConceptPage />} />
+        <Route path="/briefs/:id" element={<BriefPage />} />
+        <Route path="/tests/:id" element={<TestPage />} />
+      </Routes>
+    )
+  }
   return (
     <Routes>
-      <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
-      <Route path="/concepts/:id" element={<ConceptPage />} />
-      <Route path="/briefs/:id" element={<BriefPage />} />
-      <Route path="/tests/:id" element={<TestPage />} />
+      <Route path="/signin" element={<SignInLink onDone={loadMe} />} />
+      <Route path="/deletion" element={<DeletionStatus />} />
+      <Route path="*" element={signedIn()} />
     </Routes>
   )
 }

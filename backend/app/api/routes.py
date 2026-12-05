@@ -1,32 +1,26 @@
-"""HTTP API for the phone web app and the review console.
-
-Auth is a placeholder: in dev the creator is identified by the X-Creator-Id header. Meta's
-Unified Login doubles as app sign-in later, with a session cookie replacing the header.
-"""
+"""HTTP API for the phone web app and the review console. Sign-in lives in app.api.auth."""
 
 from __future__ import annotations
 
 import datetime as dt
 import re
-import secrets
 import statistics
 import uuid
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.auth import current_creator, end_session, is_reviewer, require_reviewer
 from app.config import get_settings
 from app.db import get_session
 from app.domain import render
 from app.domain.verdict import LEAD_METRIC_FOR_GOAL, boost_candidates, build_baseline
-from app.integrations.crypto import get_cipher
-from app.integrations.instagram import get_instagram_client
 from app.integrations.model_client import get_model_client, logged_call
-from app.integrations.storage import get_storage
+from app.integrations.storage import LocalStorage, get_storage
 from app.models import (
     Alert,
     AudienceHypothesis,
@@ -61,27 +55,6 @@ UPLOAD_LINK_TTL_S = 6 * 3600
 # --- Dependencies -----------------------------------------------------------------------
 
 
-def current_creator(
-    x_creator_id: str | None = Header(default=None), session: Session = Depends(get_session)
-) -> Creator:
-    if not x_creator_id:
-        raise HTTPException(401, "Sign in first.")
-    try:
-        creator = session.get(Creator, uuid.UUID(x_creator_id))
-    except ValueError:
-        creator = None
-    if creator is None:
-        raise HTTPException(401, "Unknown creator.")
-    return creator
-
-
-def require_reviewer(x_admin_token: str | None = Header(default=None)) -> str:
-    expected = get_settings().admin_token
-    if not expected or not x_admin_token or not secrets.compare_digest(expected, x_admin_token):
-        raise HTTPException(403, "Reviewer access only.")
-    return "reviewer"
-
-
 def _owned(session: Session, model, obj_id: uuid.UUID, creator: Creator):
     """Load a record and check it belongs to the creator, walking up the ownership chain."""
     obj = session.get(model, obj_id)
@@ -111,6 +84,16 @@ class CreatorIn(BaseModel):
     email: EmailStr | None = None
     display_name: str | None = None
     goal: Goal = Goal.GROW
+
+
+class ProfileIn(BaseModel):
+    display_name: str | None = Field(default=None, max_length=200)
+    goal: Goal | None = None
+
+
+class InviteIn(BaseModel):
+    email: EmailStr
+    display_name: str | None = None
 
 
 class OnboardingIn(BaseModel):
@@ -176,9 +159,9 @@ def health():
 
 @router.post("/creators", status_code=201)
 def create_creator(body: CreatorIn, session: Session = Depends(get_session)):
-    if get_settings().env == "prod":
-        raise HTTPException(404)  # real sign-up goes through Meta login
-    c = Creator(email=body.email, display_name=body.display_name, goal=body.goal)
+    if get_settings().is_prod:
+        raise HTTPException(404)  # hosted, people join by emailed link or Instagram
+    c = Creator(email=body.email and body.email.lower(), display_name=body.display_name, goal=body.goal)
     session.add(c)
     session.commit()
     return {"id": str(c.id)}
@@ -190,16 +173,29 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
         select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
     )
     return {
-        **_row(creator, "id", "display_name", "goal", "mode", "onboarding"),
+        **_row(creator, "id", "email", "display_name", "goal", "mode", "onboarding"),
+        "reviewer": is_reviewer(creator),
         "instagram": None if acct is None else _row(acct, "username", "followers_count", "trial_eligible"),
     }
 
 
 @router.delete("/me", status_code=204)
 def delete_me(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
-    accounts.disconnect_and_delete(session, creator)
+    accounts.disconnect_and_delete(session, creator, get_storage())
     session.commit()
-    return Response(status_code=204)
+    response = Response(status_code=204)
+    end_session(response)
+    return response
+
+
+@router.patch("/me")
+def update_me(body: ProfileIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    if body.display_name is not None:
+        creator.display_name = body.display_name.strip() or None
+    if body.goal is not None:
+        creator.goal = body.goal
+    session.commit()
+    return _row(creator, "id", "display_name", "goal")
 
 
 @router.put("/me/onboarding")
@@ -290,44 +286,6 @@ def my_playbook(creator: Creator = Depends(current_creator), session: Session = 
         }
         for p in rows
     ]
-
-
-# --- Instagram connection -------------------------------------------------------------------
-
-_pending_states: dict[str, uuid.UUID] = {}  # TODO: move to a signed cookie or table before multi-instance
-
-
-@router.get("/auth/meta/login")
-def meta_login(creator: Creator = Depends(current_creator)):
-    state = secrets.token_urlsafe(24)
-    _pending_states[state] = creator.id
-    return {"url": get_instagram_client().login_url(state)}
-
-
-@router.get("/auth/meta/fake-dialog")
-def fake_dialog(state: str):
-    if get_settings().instagram_mode != "fake":
-        raise HTTPException(404)
-    return RedirectResponse(f"/auth/meta/callback?state={state}&code=tester")
-
-
-@router.get("/auth/meta/callback")
-def meta_callback(
-    state: str, code: str | None = None, error: str | None = None, session: Session = Depends(get_session)
-):
-    creator_id = _pending_states.pop(state, None)
-    if creator_id is None:
-        raise HTTPException(400, "Login expired; try again.")
-    if error or not code:
-        return RedirectResponse("/?connect=cancelled")
-    creator = session.get(Creator, creator_id)
-    try:
-        acct = accounts.connect_account(session, creator, code, get_instagram_client(), get_cipher())
-    except accounts.AccountUnavailable as exc:
-        raise HTTPException(409, str(exc)) from exc
-    session.commit()
-    jobs.defer("ingest_account", account_id=str(acct.id))
-    return RedirectResponse("/?connect=ok")
 
 
 @router.get("/me/audit")
@@ -440,6 +398,13 @@ def start_clip_upload(
     return {"clip_id": str(clip.id), "upload_url": get_storage().upload_url(key, UPLOAD_LINK_TTL_S)}
 
 
+def _local_storage() -> LocalStorage:
+    storage = get_storage()
+    if not isinstance(storage, LocalStorage):
+        raise HTTPException(404)  # hosted, the phone talks to Cloud Storage directly
+    return storage
+
+
 _CONTENT_RANGE = re.compile(r"^bytes (?:(\d+)-(\d+)|\*)/(\d+)$")
 
 
@@ -456,7 +421,7 @@ async def upload_media(key: str, exp: int, sig: str, request: Request):
     The phone sends the file in chunks with Content-Range. After a dropped connection it asks
     how much arrived ("bytes */total") and carries on from there, so a clip never restarts.
     """
-    storage = get_storage()
+    storage = _local_storage()
     if not storage.verify(key, exp, sig):
         raise HTTPException(403, "Upload link expired.")
     path = storage.path_for(key)
@@ -499,7 +464,7 @@ async def upload_media(key: str, exp: int, sig: str, request: Request):
 
 @router.get("/media/file/{key:path}")
 def media_file(key: str, exp: int, sig: str):
-    storage = get_storage()
+    storage = _local_storage()
     if not storage.verify(key, exp, sig):
         raise HTTPException(403, "Link expired.")
     return FileResponse(storage.path_for(key), media_type="video/mp4")
@@ -510,11 +475,15 @@ def complete_clip(
     clip_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
 ):
     clip = _owned(session, Clip, clip_id, creator)
-    path = get_storage().path_for(clip.storage_path)
-    if not path.exists():
+    storage = get_storage()
+    size = storage.size(clip.storage_path)
+    if size is None:
         raise HTTPException(400, "Upload not received.")
+    if size > MAX_CLIP_BYTES:
+        storage.delete(clip.storage_path)
+        raise HTTPException(413, "That clip is too large.")
     try:
-        p = render.probe(path)
+        p = render.probe(storage.source(clip.storage_path))
     except Exception:
         clip.status, clip.reject_reason = ClipStatus.REJECTED, "We couldn't read this video. Try filming it again."
     else:
@@ -757,12 +726,16 @@ def review_pending(_: str = Depends(require_reviewer), session: Session = Depend
 
 @router.post("/review/verdicts/{verdict_id}/release")
 def review_release(
-    verdict_id: uuid.UUID, body: ReleaseIn, _: str = Depends(require_reviewer), session: Session = Depends(get_session)
+    verdict_id: uuid.UUID,
+    body: ReleaseIn,
+    who: str = Depends(require_reviewer),
+    session: Session = Depends(get_session),
 ):
     v = session.get(Verdict, verdict_id)
     if v is None:
         raise HTTPException(404)
-    verdicts.release_verdict(session, v, body.reviewer, body.explanation)
+    reviewer = body.reviewer if who == "admin-token" else who
+    verdicts.release_verdict(session, v, reviewer, body.explanation)
     session.commit()
     return _row(v, "id", "call", "released_at", "reviewed_by")
 
@@ -774,3 +747,33 @@ def review_backtest(creator_id: uuid.UUID, _: str = Depends(require_reviewer), s
     if creator is None:
         raise HTTPException(404)
     return backtest.report(session, creator)
+
+
+@router.get("/review/creators")
+def review_creators(_: str = Depends(require_reviewer), session: Session = Depends(get_session)):
+    """Everyone on the pilot, with whether they have signed in far enough to connect Instagram."""
+    out = []
+    for c in session.scalars(select(Creator).order_by(Creator.created_at)):
+        acct = session.scalar(
+            select(IgAccount).where(IgAccount.creator_id == c.id, IgAccount.disconnected_at.is_(None))
+        )
+        out.append(
+            {
+                **_row(c, "id", "email", "display_name", "goal", "created_at"),
+                "onboarded": bool((c.onboarding or {}).get("viewer")),
+                "instagram": acct and acct.username,
+            }
+        )
+    return out
+
+
+@router.post("/review/invites", status_code=201)
+def review_invite(body: InviteIn, _: str = Depends(require_reviewer), session: Session = Depends(get_session)):
+    """Put an email on the pilot list. With CTP_SIGNUP=invite, only these people can sign in."""
+    email = body.email.lower()
+    creator = session.scalar(select(Creator).where(Creator.email == email))
+    if creator is None:
+        creator = Creator(email=email, display_name=body.display_name)
+        session.add(creator)
+        session.commit()
+    return {"id": str(creator.id), "email": email}

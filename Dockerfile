@@ -1,6 +1,7 @@
-# One image, two processes on Cloud Run:
-#   web:    uvicorn app.main:app --host 0.0.0.0 --port 8080
-#   worker: procrastinate --app=app.worker.app.app worker
+# One image, three uses on Cloud Run (see deploy/deploy.sh):
+#   web:     uvicorn app.main:app --host 0.0.0.0 --port 8080        (the default command)
+#   worker:  uvicorn app.worker.http:app --host 0.0.0.0 --port 8080  (wakes on /tick)
+#   migrate: python -m app.cli migrate                               (a job, run on each deploy)
 FROM node:22-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./

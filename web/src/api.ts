@@ -1,9 +1,5 @@
-// Thin client for the backend API. Dev auth: the creator id is kept in localStorage and sent
-// as X-Creator-Id; this is replaced by Meta login and a session cookie before any real user.
-
-const KEY = 'ctp.creatorId'
-export const getCreatorId = () => localStorage.getItem(KEY)
-export const setCreatorId = (id: string | null) => (id ? localStorage.setItem(KEY, id) : localStorage.removeItem(KEY))
+// Thin client for the backend API. Sign-in is a session cookie the server sets (HttpOnly, so
+// this code never sees it); the browser sends it along with every same-origin request.
 
 export class ApiError extends Error {
   status: number
@@ -15,8 +11,6 @@ export class ApiError extends Error {
 
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const headers: Record<string, string> = {}
-  const id = getCreatorId()
-  if (id) headers['X-Creator-Id'] = id
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   const res = await fetch(`/api${path}`, {
     method: opts.method ?? (opts.body !== undefined ? 'POST' : 'GET'),
@@ -92,6 +86,8 @@ export async function upload(
 
 export type Me = {
   id: string
+  email: string | null
+  reviewer: boolean
   display_name: string | null
   goal: 'grow' | 'sell' | 'brand'
   mode: 'explore' | 'stretch'

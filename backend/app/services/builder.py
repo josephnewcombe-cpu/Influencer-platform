@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -226,12 +228,20 @@ def render_variant(session: Session, variant: Variant, storage: MediaStorage) ->
         if recipe.format == "light"
         else [recipe.opener_clip_id, recipe.core_clip_id, *recipe.cutaway_clip_ids[:1], recipe.ending_clip_id]
     )
-    inputs = [storage.path_for(session.get(Clip, cid).storage_path) for cid in ids]
+    inputs = [storage.source(session.get(Clip, cid).storage_path) for cid in ids]
+    test = session.get(Test, variant.test_id)
+    creator_id = session.get(Concept, test.concept_id).creator_id
     # The key changes with the text, so a re-render is never served from a stale cache.
     stamp = hashlib.sha256(f"{recipe.hook_text}|{recipe.text_style}".encode()).hexdigest()[:8]
-    key = f"renders/{variant.test_id}/{variant.id}-{stamp}.mp4"
-    render.render(inputs, storage.path_for(key), hook_text=recipe.hook_text, text_style=recipe.text_style)
+    key = f"renders/{creator_id}/{variant.test_id}/{variant.id}-{stamp}.mp4"
+    previous = variant.render_path
+    with tempfile.TemporaryDirectory(prefix="ctp-render-") as tmp:
+        out = Path(tmp) / "out.mp4"
+        render.render(inputs, out, hook_text=recipe.hook_text, text_style=recipe.text_style)
+        storage.put_file(key, out)
     variant.render_path = key
+    if previous and previous != key:
+        storage.delete(previous)
     session.flush()
     return key
 
