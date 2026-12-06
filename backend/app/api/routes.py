@@ -48,7 +48,7 @@ from app.models import (
     Variant,
     Verdict,
 )
-from app.services import accounts, audience, backtest, builder, publisher, verdicts
+from app.services import accounts, audience, backtest, builder, coach, publisher, verdicts
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
@@ -134,6 +134,10 @@ class BriefIn(BaseModel):
     format: BriefFormat = BriefFormat.LIGHT
 
 
+class BriefEditIn(BaseModel):
+    hooks: list[str] = Field(min_length=2, max_length=8)
+
+
 class ApproveIn(BaseModel):
     caption: str | None = None
     hook_text: str | None = None
@@ -192,6 +196,7 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
     return {
         **_row(creator, "id", "display_name", "goal", "mode", "onboarding"),
         "instagram": None if acct is None else _row(acct, "username", "followers_count", "trial_eligible"),
+        "trial_min_followers": get_settings().trial_min_followers,
     }
 
 
@@ -375,8 +380,8 @@ def create_concept(
 
 @router.get("/concepts")
 def list_concepts(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
-    rows = session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at))
-    return [_row(c, "id", "idea", "status") for c in rows]
+    rows = session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at.desc()))
+    return [{**_row(c, "id", "idea", "status"), **coach.concept_stage(session, c)} for c in rows]
 
 
 @router.get("/concepts/{concept_id}")
@@ -386,15 +391,33 @@ def get_concept(
     c = _owned(session, Concept, concept_id, creator)
     briefs = session.scalars(select(Brief).where(Brief.concept_id == c.id).order_by(Brief.created_at))
     tests = session.scalars(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at))
+    test_rows = []
+    for t in tests:
+        verdict = coach._released(session, t)
+        test_rows.append(
+            {
+                **_row(t, "id", "brief_id", "round_number", "status"),
+                "call": verdict.call.value if verdict else None,
+                "results_due": coach.test_timeline(session, t)["results_due"],
+            }
+        )
+    tested = {r["brief_id"] for r in test_rows}
     return {
         **_row(c, "id", "idea", "status"),
-        "briefs": [_row(b, "id", "format", "created_at") for b in briefs],
-        "tests": [_row(t, "id", "brief_id", "round_number", "status") for t in tests],
+        **coach.concept_stage(session, c),
+        "briefs": [
+            {**_row(b, "id", "format", "created_at"), "tested": str(b.id) in tested, **coach._slots_ready(session, b)}
+            for b in briefs
+        ],
+        "tests": test_rows,
     }
 
 
 def _brief_out(session: Session, brief: Brief) -> dict:
     out = _row(brief, "id", "concept_id", "format", "mode", "hooks")
+    out["concept_idea"] = session.get(Concept, brief.concept_id).idea
+    out["tested"] = session.scalar(select(Test.id).where(Test.brief_id == brief.id).limit(1)) is not None
+    out.update(coach._slots_ready(session, brief))
     out["slots"] = []
     for s in brief.slots:
         clip = session.scalar(select(Clip).where(Clip.slot_id == s.id).order_by(Clip.created_at.desc()))
@@ -426,6 +449,30 @@ def get_brief(
     brief_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
 ):
     return _brief_out(session, _owned(session, Brief, brief_id, creator))
+
+
+@router.patch("/briefs/{brief_id}")
+def edit_brief(
+    brief_id: uuid.UUID,
+    body: BriefEditIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """Let the creator change the hooks in their own words before they film."""
+    brief = _owned(session, Brief, brief_id, creator)
+    if session.scalar(select(Test.id).where(Test.brief_id == brief.id).limit(1)):
+        raise HTTPException(400, "These hooks are already in a test. Change them on each version instead.")
+    hooks, seen = [], set()
+    for h in body.hooks:
+        h = " ".join(h.split())
+        if h and h.lower() not in seen:
+            seen.add(h.lower())
+            hooks.append(h[:80])
+    if len(hooks) < 2:
+        raise HTTPException(400, "Keep at least two different hooks, so there is something to compare.")
+    brief.hooks = hooks
+    session.commit()
+    return _brief_out(session, brief)
 
 
 @router.post("/slots/{slot_id}/clips", status_code=201)
@@ -532,13 +579,19 @@ def complete_clip(
 
 def _test_out(session: Session, test: Test) -> dict:
     out = _row(test, "id", "concept_id", "brief_id", "lead_metric", "round_number", "status", "paused_reason")
+    out["concept_idea"] = session.get(Concept, test.concept_id).idea
     out["variants"] = []
-    verdict = session.scalar(
-        select(Verdict)
-        .where(Verdict.test_id == test.id, Verdict.released_at.is_not(None))
-        .order_by(Verdict.released_at.desc())
+    verdict = coach._released(session, test)
+    out["verdict"] = verdict and coach.verdict_view(session, verdict)
+    out["timeline"] = coach.test_timeline(session, test)
+    out["pause"] = coach.pause_view(session, test)
+    acct = session.scalar(
+        select(IgAccount).where(
+            IgAccount.creator_id == session.get(Concept, test.concept_id).creator_id,
+            IgAccount.disconnected_at.is_(None),
+        )
     )
-    out["verdict"] = verdict and _row(verdict, "id", "call", "confidence", "explanation")
+    out["timezone"] = acct.timezone if acct else None  # the schedule is planned in the account's time zone
     out["text_style"] = None
     for v in session.scalars(
         select(Variant).where(Variant.test_id == test.id).order_by(Variant.created_at, Variant.id)
@@ -681,6 +734,10 @@ def resume(
         n = publisher.resume_test(session, test, body.as_ordinary_reels)
     except publisher.ScheduleError as exc:
         raise HTTPException(400, str(exc)) from exc
+    # The creator has made their choice, so the alert that asked for it is done.
+    for alert in session.scalars(select(Alert).where(Alert.creator_id == creator.id, Alert.resolved_at.is_(None))):
+        if alert.context.get("test_id") == str(test.id):
+            alert.resolved_at = datetime.now(UTC)
     session.commit()
     return {"rescheduled": n, "status": test.status.value}
 
@@ -711,7 +768,13 @@ def my_verdicts(creator: Creator = Depends(current_creator), session: Session = 
         .where(Concept.creator_id == creator.id, Verdict.released_at.is_not(None))
         .order_by(Verdict.created_at.desc())
     )
-    return [_row(v, "id", "test_id", "call", "confidence", "explanation", "released_at") for v in rows]
+    return [coach.verdict_view(session, v) for v in rows]
+
+
+@router.get("/me/next-step")
+def my_next_step(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """The one thing to do now: film, approve, wait (and until when), read a verdict, or fix a pause."""
+    return coach.next_step(session, creator)
 
 
 @router.get("/me/alerts")
@@ -721,7 +784,14 @@ def my_alerts(creator: Creator = Depends(current_creator), session: Session = De
         .where(Alert.creator_id == creator.id, Alert.resolved_at.is_(None))
         .order_by(Alert.created_at.desc())
     )
-    return [_row(a, "id", "kind", "message", "context", "created_at") for a in rows]
+    out = []
+    for a in rows:
+        test = a.context.get("test_id") and session.get(Test, uuid.UUID(a.context["test_id"]))
+        concept = test and session.get(Concept, test.concept_id)
+        out.append(
+            {**_row(a, "id", "kind", "message", "context", "created_at"), "concept_idea": concept and concept.idea}
+        )
+    return out
 
 
 @router.post("/alerts/{alert_id}/resolve", status_code=204)
