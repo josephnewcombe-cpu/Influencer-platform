@@ -27,6 +27,8 @@ from app.models import (
     Post,
     PublishAttempt,
     PublishStatus,
+    Series,
+    SeriesStatus,
     Slot,
     SlotKind,
     Test,
@@ -344,7 +346,16 @@ def concept_stage(session: Session, concept: Concept) -> dict:
 def next_step(session: Session, creator: Creator) -> dict:
     """The one thing the creator should do now. The home screen leads with it."""
     concepts = list(
-        session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at.desc()))
+        session.scalars(
+            select(Concept)
+            .join(Series)
+            .where(
+                Concept.creator_id == creator.id,
+                Concept.archived_at.is_(None),  # archived ideas and wrapped-up series ask nothing more
+                Series.status != SeriesStatus.WRAPPED,
+            )
+            .order_by(Concept.created_at.desc())
+        )
     )
     stages = [(c, concept_stage(session, c)) for c in concepts]
 

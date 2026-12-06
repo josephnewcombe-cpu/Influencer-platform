@@ -97,10 +97,10 @@ def test_winner_updates_playbook_hypothesis_and_next_brief(session, fake_ig, cip
     assert verdict.call is VerdictCall.WINNER
     top = verdict.evidence["winning_elements"][0]
     assert (top["element_type"], top["label"]) == ("hook", win_hook)
-    assert creator.mode is Mode.EXPLORE  # nothing changes until a person releases the verdict
+    assert concept.series.mode is Mode.EXPLORE  # nothing changes until a person releases the verdict
 
     verdicts.release_verdict(session, verdict, "joe")
-    assert creator.mode is Mode.STRETCH and concept.status is ConceptStatus.WON
+    assert concept.series.mode is Mode.STRETCH and concept.status is ConceptStatus.WON
     entry = session.scalar(select(PlaybookEntry).where(PlaybookEntry.element_type == "hook"))
     assert entry.outcome == "works" and entry.label == win_hook and win_hook in entry.finding
     hyp = session.get(AudienceHypothesis, concept.hypothesis_id)
@@ -136,7 +136,7 @@ def test_two_flat_rounds_pivot_and_mark_the_concept_and_audience(session, fake_i
         verdict = verdicts.compute_verdict(session, test, MODEL)
         verdicts.release_verdict(session, verdict, "joe")
     assert test.round_number == 2 and verdict.call is VerdictCall.PIVOT
-    assert concept.status is ConceptStatus.PIVOTED and creator.mode is Mode.EXPLORE
+    assert concept.status is ConceptStatus.PIVOTED and concept.series.mode is Mode.EXPLORE
     entry = session.scalar(select(PlaybookEntry))
     assert (entry.element_type, entry.outcome) == ("concept", "avoid")
     assert session.get(AudienceHypothesis, concept.hypothesis_id).support_score == -1
@@ -148,7 +148,7 @@ def test_fatigue_retires_the_formula_and_returns_to_explore(session, fake_ig, ci
     creator, concept, test, posts, when, _ = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=0)
     collector.run_collector(session, fake_ig, cipher, now=when + timedelta(hours=73))
     verdicts.release_verdict(session, verdicts.compute_verdict(session, test, MODEL), "joe")
-    assert creator.mode is Mode.STRETCH
+    assert concept.series.mode is Mode.STRETCH
 
     # The stretch round falls well below where the formula started.
     creator, concept, test2, posts2, when2, _ = run_round(session, fake_ig, cipher, tmp_path, flat_rate=0.002)
@@ -158,7 +158,7 @@ def test_fatigue_retires_the_formula_and_returns_to_explore(session, fake_ig, ci
     v2 = verdicts.compute_verdict(session, test2, MODEL)
     assert v2.evidence.get("fatigue") is True
     verdicts.release_verdict(session, v2, "joe")
-    assert concept.status is ConceptStatus.RETIRED and creator.mode is Mode.EXPLORE
+    assert concept.status is ConceptStatus.RETIRED and concept.series.mode is Mode.EXPLORE
     assert "formula_fatigue" in [a.kind for a in session.scalars(select(Alert))]
     assert session.scalar(select(PlaybookEntry).where(PlaybookEntry.outcome == "spent")) is not None
 

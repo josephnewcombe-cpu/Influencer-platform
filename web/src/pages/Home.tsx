@@ -9,9 +9,11 @@ import {
   type Me,
   type NextStep,
   type PlaybookItem,
+  type Series,
   type VerdictT,
 } from '../api'
 import { dayDate, dayTime, ErrorText, StatusPill, useLoad, VerdictPanel } from '../shared'
+import { seriesMeta } from '../series'
 
 type Audit =
   | { status: 'waiting'; message: string }
@@ -27,11 +29,11 @@ const VERB: Record<string, string> = { shares_per_reach: 'shared', saves_per_rea
 const per100 = (v: number) => `${(v * 100).toFixed(1).replace(/\.0$/, '')} in every 100 viewers`
 
 /** One line about where the creator is, in their terms rather than the engine's. */
-function stageLine(me: Me, concepts: Concept[] | null): string {
-  if (!concepts) return ' '
+function stageLine(series: Series[] | null, concepts: Concept[] | null): string {
+  if (!concepts || !series) return ' '
   if (!concepts.length) return "Let's find your audience"
   const testing = concepts.filter((c) => ['to_approve', 'scheduled', 'live', 'paused', 'checking'].includes(c.stage ?? '')).length
-  if (me.mode === 'stretch') return 'Building on a winner'
+  if (series.some((s) => s.mode === 'stretch')) return 'Building on a winner'
   if (testing) return `Testing ${testing} idea${testing > 1 ? 's' : ''}`
   return 'Looking for your winner'
 }
@@ -135,12 +137,14 @@ export function Home({ me }: { me: Me }) {
   const next = useLoad(() => api<NextStep>('/me/next-step'))
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const concepts = useLoad(() => api<Concept[]>('/concepts'))
+  const series = useLoad(() => api<Series[]>('/series'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
   const [idea, setIdea] = useState('')
   const [forAudience, setForAudience] = useState<Hypothesis | null>(null)
+  const [intoSeries, setIntoSeries] = useState<string>('')
   const [reading, setReading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ideaRef = useRef<HTMLInputElement>(null)
@@ -160,12 +164,17 @@ export function Home({ me }: { me: Me }) {
   }, [audit])
 
   const addConcept = () =>
-    api<Concept>('/concepts', { body: { idea: idea.trim(), hypothesis_id: forAudience?.id } }).then(
+    api<Concept>('/concepts', { body: { idea: idea.trim(), hypothesis_id: forAudience?.id, series_id: targetSeries } }).then(
       (c) => nav(`/concepts/${c.id}`),
       (e) => setError(e.message),
     )
 
   const name = me.display_name || 'there'
+  const allSeries = series.data ?? []
+  const openSeries = allSeries.filter((s) => s.status === 'active')
+  // New ideas go to the chosen series, or the newest active one (the server's default too).
+  const targetSeries = intoSeries || openSeries.at(-1)?.id || undefined
+  const manySeries = allSeries.length > 1
   const ready = audit.data?.status === 'ready' ? audit.data : null
   const verb = ready ? (VERB[ready.lead_metric] ?? 'shared') : 'shared'
   const top = ready?.stand_outs[0]
@@ -198,7 +207,7 @@ export function Home({ me }: { me: Me }) {
 
       <section className="stage-head">
         <span className="stage-kicker">Hi {name}</span>
-        <h1 className="stage-title">{stageLine(me, concepts.data)}</h1>
+        <h1 className="stage-title">{stageLine(series.data, concepts.data)}</h1>
       </section>
 
       {next.data && <NextStepCard step={next.data} onStart={focusIdea} />}
@@ -229,22 +238,43 @@ export function Home({ me }: { me: Me }) {
         </div>
       ))}
 
+      {allSeries.map((sr) => {
+        const ideas = concepts.data?.filter((c) => c.series_id === sr.id) ?? []
+        return (
+          <section key={sr.id} className="section" aria-labelledby={`series-${sr.id}`}>
+            <div className="section-head">
+              <h2 id={`series-${sr.id}`} className="section-title">
+                <Link to={`/series/${sr.id}`}>{sr.name}</Link>
+              </h2>
+              <Link to={`/series/${sr.id}`} className="section-meta">
+                {seriesMeta(sr)}
+              </Link>
+            </div>
+            {ideas.length > 0 ? (
+              <div className="concepts-list">
+                {ideas.map((c) => (
+                  <Link key={c.id} to={`/concepts/${c.id}`} className="concept-card">
+                    <span className="concept-name">{c.idea}</span>
+                    <StatusPill stage={c} />
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <p className="audience-source">No ideas yet. Add one below.</p>
+            )}
+          </section>
+        )
+      })}
+
       <section className="section" aria-labelledby="ideas-heading">
         <div className="section-head">
           <h2 id="ideas-heading" className="section-title">
-            Your ideas
+            {allSeries.length ? 'Add an idea' : 'Your ideas'}
           </h2>
+          <Link to="/series/new" className="link-quiet">
+            New series
+          </Link>
         </div>
-        {!!concepts.data?.length && (
-          <div className="concepts-list">
-            {concepts.data.map((c) => (
-              <Link key={c.id} to={`/concepts/${c.id}`} className="concept-card">
-                <span className="concept-name">{c.idea}</span>
-                <StatusPill stage={c} />
-              </Link>
-            ))}
-          </div>
-        )}
         <form
           id="new-idea"
           className="concept-form"
@@ -266,6 +296,20 @@ export function Home({ me }: { me: Me }) {
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
           />
+          {manySeries && openSeries.length > 0 && (
+            <>
+              <label className="label" htmlFor="idea-series">
+                In series
+              </label>
+              <select id="idea-series" className="input" value={targetSeries} onChange={(e) => setIntoSeries(e.target.value)}>
+                {openSeries.map((sr) => (
+                  <option key={sr.id} value={sr.id}>
+                    {sr.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <div className="concept-form-actions">
             {forAudience && (
               <button type="button" className="btn-ghost" onClick={() => setForAudience(null)}>
@@ -411,6 +455,7 @@ export function Home({ me }: { me: Me }) {
           </div>
           {playbook.data.map((p) => (
             <div key={p.id} className="playbook-card">
+              {manySeries && p.series_name && <span className="stage-kicker">{p.series_name}</span>}
               <span className={`playbook-tag ${p.outcome === 'works' ? '' : 'is-muted'}`}>
                 {p.outcome === 'works'
                   ? 'Works'

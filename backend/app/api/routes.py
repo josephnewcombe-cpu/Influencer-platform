@@ -43,12 +43,15 @@ from app.models import (
     PlaybookEntry,
     Post,
     PublishAttempt,
+    Series,
+    SeriesStatus,
     Slot,
     Test,
     Variant,
     Verdict,
 )
 from app.services import accounts, audience, backtest, builder, coach, publisher, verdicts
+from app.services import series as series_svc
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
@@ -128,6 +131,7 @@ class HypothesesIn(BaseModel):
 class ConceptIn(BaseModel):
     idea: str = Field(min_length=2)
     hypothesis_id: uuid.UUID | None = None
+    series_id: uuid.UUID | None = None  # empty: the creator's current series
 
 
 class BriefIn(BaseModel):
@@ -194,7 +198,7 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
         select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
     )
     return {
-        **_row(creator, "id", "display_name", "goal", "mode", "onboarding"),
+        **_row(creator, "id", "display_name", "goal", "onboarding"),
         "instagram": None if acct is None else _row(acct, "username", "followers_count", "trial_eligible"),
         "trial_min_followers": get_settings().trial_min_followers,
     }
@@ -237,6 +241,11 @@ def set_hypotheses(
         for label in body.labels
     ]
     session.add_all(rows)
+    session.flush()
+    # Finishing setup starts a series when there is none: aimed at the audience if only one was
+    # picked, otherwise testing them all to find out who responds.
+    if not series_svc.active_series(session, creator.id):
+        series_svc.create_series(session, creator, hypothesis_id=rows[0].id if len(rows) == 1 else None)
     session.commit()
     return [{"id": str(h.id), "label": h.label} for h in rows]
 
@@ -285,6 +294,8 @@ def drop_hypothesis(
 
 @router.get("/me/playbook")
 def my_playbook(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Every series' learnings, strongest first, each with the series it came from."""
+    names = {s.id: s.name for s in session.scalars(select(Series).where(Series.creator_id == creator.id))}
     rows = session.scalars(
         select(PlaybookEntry).where(PlaybookEntry.creator_id == creator.id).order_by(PlaybookEntry.strength.desc())
     )
@@ -292,6 +303,8 @@ def my_playbook(creator: Creator = Depends(current_creator), session: Session = 
         {
             **_row(p, "id", "element_type", "label", "outcome", "finding", "strength"),
             "tests": len(p.supporting_test_ids),
+            "series_id": str(p.series_id) if p.series_id else None,
+            "series_name": names.get(p.series_id),
         }
         for p in rows
     ]
@@ -372,16 +385,43 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
 def create_concept(
     body: ConceptIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
 ):
-    c = Concept(creator_id=creator.id, idea=body.idea, hypothesis_id=body.hypothesis_id)
+    try:
+        series = series_svc.series_for_new_idea(session, creator, body.series_id)
+    except series_svc.SeriesError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    c = Concept(
+        creator_id=creator.id,
+        series=series,
+        idea=" ".join(body.idea.split()),
+        hypothesis_id=body.hypothesis_id or series.hypothesis_id,
+    )
     session.add(c)
     session.commit()
-    return _row(c, "id", "idea", "status")
+    return {**_row(c, "id", "idea", "status"), "series_id": str(c.series_id)}
 
 
 @router.get("/concepts")
-def list_concepts(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
-    rows = session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at.desc()))
-    return [{**_row(c, "id", "idea", "status"), **coach.concept_stage(session, c)} for c in rows]
+def list_concepts(
+    series_id: uuid.UUID | None = None,
+    archived: bool = False,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """Ideas in active series (or in one series), newest first. Archived ideas only on request."""
+    q = (
+        select(Concept)
+        .join(Series)
+        .where(
+            Concept.creator_id == creator.id,
+            Concept.archived_at.is_not(None) if archived else Concept.archived_at.is_(None),
+        )
+        .order_by(Concept.created_at.desc())
+    )
+    q = q.where(Concept.series_id == series_id) if series_id else q.where(Series.status != SeriesStatus.WRAPPED)
+    return [
+        {**_row(c, "id", "idea", "status"), "series_id": str(c.series_id), **coach.concept_stage(session, c)}
+        for c in session.scalars(q)
+    ]
 
 
 @router.get("/concepts/{concept_id}")
@@ -402,8 +442,15 @@ def get_concept(
             }
         )
     tested = {r["brief_id"] for r in test_rows}
+    started = series_svc.has_started(session, c)
     return {
         **_row(c, "id", "idea", "status"),
+        "series_id": str(c.series_id),
+        "series_name": c.series.name,
+        "archived": c.archived_at is not None,
+        # Once a round is scheduled the idea has results: it can be archived but not moved or deleted.
+        "can_move": not started,
+        "can_delete": not started,
         **coach.concept_stage(session, c),
         "briefs": [
             {**_row(b, "id", "format", "created_at"), "tested": str(b.id) in tested, **coach._slots_ready(session, b)}

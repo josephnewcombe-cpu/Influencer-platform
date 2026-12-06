@@ -4,6 +4,7 @@ import { api, getCreatorId, setCreatorId, type Me } from './api'
 import { BriefPage } from './pages/Brief'
 import { ConceptPage } from './pages/Concept'
 import { Home } from './pages/Home'
+import { NewSeriesPage, SeriesPage } from './pages/Series'
 import { Settings } from './pages/Settings'
 import { Connect, Onboarding, Welcome } from './pages/Start'
 import { TestPage } from './pages/Test'
@@ -27,6 +28,8 @@ function Root() {
     <Routes>
       <Route path="/" element={<Home me={me} />} />
       <Route path="/settings" element={<Settings me={me} reloadMe={loadMe} />} />
+      <Route path="/series/new" element={<NewSeriesPage me={me} />} />
+      <Route path="/series/:id" element={<SeriesPage />} />
       <Route path="/concepts/:id" element={<ConceptPage />} />
       <Route path="/briefs/:id" element={<BriefPage />} />
       <Route path="/tests/:id" element={<TestPage />} />

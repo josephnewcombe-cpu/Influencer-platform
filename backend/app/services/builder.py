@@ -53,11 +53,15 @@ def create_brief(session: Session, concept: Concept, fmt: BriefFormat, model: Mo
             )
         )
     ]
-    if concept.hypothesis_id:
-        target = session.get(AudienceHypothesis, concept.hypothesis_id)
-        if target:  # the audience this concept is aimed at goes first
+    series = concept.series
+    # The audience this idea is aimed at goes first, then the series' audience, then the rest.
+    for target_id in (series.hypothesis_id, concept.hypothesis_id):
+        target = target_id and session.get(AudienceHypothesis, target_id)
+        if target:
             hyps = [target.label] + [h for h in hyps if h != target.label]
-    lines = playbook.for_brief(session, creator.id)
+    if series.hypothesis_id and concept.hypothesis_id in (None, series.hypothesis_id):
+        hyps = hyps[:1]  # a focused series briefs for its one audience
+    lines = playbook.for_brief(session, creator.id, series.id)
     # A brief on a concept that has already won stretches the winner; anything else explores.
     winner = winner_for(session, concept) if concept.status is ConceptStatus.WON else None
     mode = Mode.STRETCH if winner else Mode.EXPLORE
@@ -69,7 +73,7 @@ def create_brief(session: Session, concept: Concept, fmt: BriefFormat, model: Mo
         "write_brief",
         creator_id=creator.id,
         concept=concept.idea,
-        goal=creator.goal.value,
+        goal=series.goal.value,
         mode=mode.value,
         fmt=fmt.value,
         hypotheses=hyps,
@@ -110,12 +114,11 @@ def _ready_clips(session: Session, brief: Brief) -> dict[SlotKind, list[Clip]]:
 
 def start_test(session: Session, brief: Brief) -> Test:
     concept = session.get(Concept, brief.concept_id)
-    creator = session.get(Creator, concept.creator_id)
     rounds = session.scalars(select(Test).where(Test.concept_id == concept.id)).all()
     test = Test(
         concept_id=concept.id,
         brief_id=brief.id,
-        lead_metric=LEAD_METRIC_FOR_GOAL[creator.goal],
+        lead_metric=LEAD_METRIC_FOR_GOAL[concept.series.goal],
         round_number=len(rounds) + 1,
         status=TestStatus.BUILDING,
     )
