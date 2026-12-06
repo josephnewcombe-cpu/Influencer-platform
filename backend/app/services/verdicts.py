@@ -90,7 +90,6 @@ def compute_verdict(
 ) -> Verdict:
     thresholds = thresholds or get_thresholds()
     concept = session.get(Concept, test.concept_id)
-    creator = session.get(Creator, concept.creator_id)
     account_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == concept.creator_id)))
     count_metric = test.lead_metric is not LeadMetric.WATCH_SHARE
 
@@ -164,7 +163,7 @@ def compute_verdict(
         }
 
     # Fatigue: a stretched formula whose latest posts all sit well below its early ones.
-    if creator.mode is Mode.STRETCH and engine.fatigue(concept_series, baseline.spread, thresholds):
+    if concept.series.mode is Mode.STRETCH and engine.fatigue(concept_series, baseline.spread, thresholds):
         evidence["fatigue"] = True
         evidence["next_step"] = "This formula is tiring. Bank what it taught you and go back to exploring new concepts."
 
@@ -191,7 +190,7 @@ def compute_verdict(
 
 def release_verdict(session: Session, verdict: Verdict, reviewer: str, explanation: str | None = None) -> Verdict:
     """A person approves the verdict before the creator sees it. Releasing it updates the
-    playbook, the audience hypothesis the concept was testing, and the creator's mode."""
+    series' playbook, the audience hypothesis the concept was testing, and the series' mode."""
     if explanation:
         verdict.explanation = explanation
     first_release = verdict.released_at is None
@@ -204,14 +203,15 @@ def release_verdict(session: Session, verdict: Verdict, reviewer: str, explanati
     test = session.get(Test, verdict.test_id)
     concept = session.get(Concept, test.concept_id)
     creator = session.get(Creator, concept.creator_id)
+    series = concept.series
     hypothesis = concept.hypothesis_id and session.get(AudienceHypothesis, concept.hypothesis_id)
     ev = verdict.evidence
 
     if ev.get("fatigue"):
         concept.status = ConceptStatus.RETIRED
-        creator.mode = Mode.EXPLORE
+        series.mode = Mode.EXPLORE
         playbook.record(
-            session, creator.id, "concept", concept.idea, "spent",
+            session, creator.id, series.id, "concept", concept.idea, "spent",
             f"'{concept.idea}' worked, then tired. Time for a new concept.", test.id, 1.0,
         )  # fmt: skip
         raise_alert(
@@ -221,12 +221,12 @@ def release_verdict(session: Session, verdict: Verdict, reviewer: str, explanati
         )  # fmt: skip
     elif verdict.call == VerdictCall.WINNER:
         concept.status = ConceptStatus.WON
-        creator.mode = Mode.STRETCH
+        series.mode = Mode.STRETCH
         for eff in ev.get("winning_elements", []):
             label = eff.get("label") or eff["level"]
             name = playbook.ELEMENT_NAMES.get(eff["element_type"], eff["element_type"])
             playbook.record(
-                session, creator.id, eff["element_type"], label, "works",
+                session, creator.id, series.id, eff["element_type"], label, "works",
                 f"{name} “{label}” beat the alternatives on '{concept.idea}'.",
                 test.id, float(eff["effect_in_spreads"]),
             )  # fmt: skip
@@ -235,16 +235,16 @@ def release_verdict(session: Session, verdict: Verdict, reviewer: str, explanati
         ):
             hook = ev["winner"]["hook"]
             playbook.record(
-                session, creator.id, "hook", hook, "works",
+                session, creator.id, series.id, "hook", hook, "works",
                 f"Hook “{hook}” was the winning variant on '{concept.idea}'.", test.id, 1.0,
             )  # fmt: skip
         if hypothesis:
             _score_hypothesis(hypothesis, test.id, +1)
     elif verdict.call == VerdictCall.PIVOT:
         concept.status = ConceptStatus.PIVOTED
-        creator.mode = Mode.EXPLORE
+        series.mode = Mode.EXPLORE
         playbook.record(
-            session, creator.id, "concept", concept.idea, "avoid",
+            session, creator.id, series.id, "concept", concept.idea, "avoid",
             f"'{concept.idea}' stayed flat across {test.round_number} rounds whatever the hook.", test.id, 1.0,
         )  # fmt: skip
         if hypothesis:

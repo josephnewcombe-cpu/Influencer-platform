@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import routes
+from app.api import series as series_api
 from app.config import get_settings
 from app.integrations.gemini import ModelError
 
@@ -30,6 +31,7 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Creator testing platform", version="0.1.0", lifespan=lifespan)
     app.include_router(routes.router, prefix="/api")
+    app.include_router(series_api.router, prefix="/api")
     # Meta redirects the browser here, so these live outside /api too.
     app.add_api_route("/auth/meta/callback", routes.meta_callback)
     app.add_api_route("/auth/meta/fake-dialog", routes.fake_dialog)

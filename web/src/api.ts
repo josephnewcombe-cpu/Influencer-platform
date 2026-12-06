@@ -90,11 +90,12 @@ export async function upload(
   }
 }
 
+export type Goal = 'grow' | 'sell' | 'brand'
+
 export type Me = {
   id: string
   display_name: string | null
-  goal: 'grow' | 'sell' | 'brand'
-  mode: 'explore' | 'stretch'
+  goal: Goal
   onboarding: Record<string, string>
   instagram: null | { username: string; followers_count: number | null; trial_eligible: string }
   trial_min_followers: number
@@ -124,7 +125,24 @@ export type StageInfo = {
   total?: number
   can_build?: boolean
 }
-export type Concept = { id: string; idea: string; status: string } & Partial<StageInfo>
+export type Concept = { id: string; idea: string; status: string; series_id: string; archived?: boolean } & Partial<StageInfo>
+
+// A series: one audience and one goal, holding several ideas and its own learnings.
+export type Series = {
+  id: string
+  name: string
+  goal: Goal
+  mode: 'explore' | 'stretch'
+  status: 'active' | 'paused' | 'wrapped'
+  hypothesis_id: string | null
+  audience: string | null
+  idea_count: number
+  testing_count: number
+  won_count: number
+  archived_count: number
+}
+export type SharedLearning = { element_type: string; label: string; outcome: string; finding: string; series_count: number }
+export type SeriesDetail = Series & { ideas: Concept[]; learnings: PlaybookItem[]; shared_learnings: SharedLearning[] }
 export type Slot = {
   id: string
   kind: string
@@ -225,5 +243,14 @@ export type Hypothesis = {
   tests_won: number
   tests_flat: number
 }
-export type PlaybookItem = { id: string; element_type: string; label: string; outcome: string; finding: string; tests: number }
+export type PlaybookItem = {
+  id: string
+  element_type: string
+  label: string
+  outcome: string
+  finding: string
+  tests: number
+  series_id?: string | null
+  series_name?: string | null
+}
 export type Alert = { id: string; kind: string; message: string; context: Record<string, string>; concept_idea: string | null }

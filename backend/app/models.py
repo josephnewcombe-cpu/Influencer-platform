@@ -28,10 +28,12 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
+    select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.db import Base
 
@@ -86,6 +88,12 @@ class HypothesisStatus(enum.StrEnum):
     POSSIBLE = "possible"
     CONFIRMED = "confirmed"
     DROPPED = "dropped"
+
+
+class SeriesStatus(enum.StrEnum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+    WRAPPED = "wrapped"  # finished; kept for its learnings
 
 
 class ConceptStatus(enum.StrEnum):
@@ -172,12 +180,13 @@ class Creator(Base):
     id: Mapped[uuid.UUID] = _uuid()
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     display_name: Mapped[str | None] = mapped_column(String(200))
+    # The goal a new series starts with. Each series keeps its own goal and mode.
     goal: Mapped[Goal] = mapped_column(_enum(Goal), default=Goal.GROW)
-    mode: Mapped[Mode] = mapped_column(_enum(Mode), default=Mode.EXPLORE)
     onboarding: Mapped[dict] = mapped_column(JSONType, default=dict)
     created_at: Mapped[datetime] = _created()
 
     ig_accounts: Mapped[list[IgAccount]] = relationship(back_populates="creator")
+    series: Mapped[list[Series]] = relationship(back_populates="creator")
     concepts: Mapped[list[Concept]] = relationship(back_populates="creator")
     hypotheses: Mapped[list[AudienceHypothesis]] = relationship(back_populates="creator")
 
@@ -215,17 +224,42 @@ class AudienceHypothesis(Base):
     creator: Mapped[Creator] = relationship(back_populates="hypotheses")
 
 
+class Series(Base):
+    """One account, one audience and one goal: a project that holds several ideas and keeps
+    its own learnings. ``hypothesis_id`` empty means the series is still finding its audience
+    and tests every hypothesis the creator holds."""
+
+    __tablename__ = "series"
+
+    id: Mapped[uuid.UUID] = _uuid()
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("audience_hypothesis.id", ondelete="SET NULL"))
+    goal: Mapped[Goal] = mapped_column(_enum(Goal), default=Goal.GROW)
+    mode: Mapped[Mode] = mapped_column(_enum(Mode), default=Mode.EXPLORE)
+    status: Mapped[SeriesStatus] = mapped_column(_enum(SeriesStatus), default=SeriesStatus.ACTIVE)
+    created_at: Mapped[datetime] = _created()
+
+    creator: Mapped[Creator] = relationship(back_populates="series")
+    concepts: Mapped[list[Concept]] = relationship(back_populates="series")
+
+
 class Concept(Base):
     __tablename__ = "concept"
 
     id: Mapped[uuid.UUID] = _uuid()
     creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"))
+    # Set on insert to the creator's current series when left empty (see _ideas_belong_to_a_series).
+    series_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
     idea: Mapped[str] = mapped_column(Text)
     hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("audience_hypothesis.id", ondelete="SET NULL"))
     status: Mapped[ConceptStatus] = mapped_column(_enum(ConceptStatus), default=ConceptStatus.ACTIVE)
+    # Archived ideas leave the lists but keep their results and learnings.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
 
     creator: Mapped[Creator] = relationship(back_populates="concepts")
+    series: Mapped[Series] = relationship(back_populates="concepts")
     briefs: Mapped[list[Brief]] = relationship(back_populates="concept")
     tests: Mapped[list[Test]] = relationship(back_populates="concept")
 
@@ -421,10 +455,14 @@ class Verdict(Base):
 
 class PlaybookEntry(Base):
     __tablename__ = "playbook_entry"
-    __table_args__ = (UniqueConstraint("creator_id", "element_type", "key", "outcome", name="uq_playbook_entry_key"),)
+    __table_args__ = (
+        UniqueConstraint("creator_id", "series_id", "element_type", "key", "outcome", name="uq_playbook_entry_key"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid()
     creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"))
+    # Learnings belong to the series whose test found them.
+    series_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("series.id", ondelete="CASCADE"), index=True)
     finding: Mapped[str] = mapped_column(Text)
     element_type: Mapped[str] = mapped_column(String(32))  # hook, opener, ending, clip, concept, audience
     # Normalised element description; a repeat finding updates the same entry.
@@ -472,3 +510,39 @@ class ModelCall(Base):
         ForeignKey("test.id", ondelete="SET NULL", use_alter=True, name="fk_model_call_test")
     )
     created_at: Mapped[datetime] = _created()
+
+
+# --- Invariants ---------------------------------------------------------------------------
+
+
+def default_series(session: Session, creator_id: uuid.UUID) -> Series:
+    """The series new ideas go into when none is named: the newest active one, or a new one."""
+    with session.no_autoflush:
+        pending = [o for o in session.new if isinstance(o, Series) and o.creator_id == creator_id]
+        found = next((o for o in pending if o.status in (None, SeriesStatus.ACTIVE)), None) or session.scalar(
+            select(Series)
+            .where(Series.creator_id == creator_id, Series.status == SeriesStatus.ACTIVE)
+            .order_by(Series.created_at.desc())
+            .limit(1)
+        )
+        if found is not None:
+            return found
+        creator = session.get(Creator, creator_id)
+        count = session.scalar(select(func.count()).select_from(Series).where(Series.creator_id == creator_id))
+        series = Series(
+            creator_id=creator_id,
+            name="My first series" if not count else f"Series {count + 1}",
+            goal=creator.goal if creator else Goal.GROW,
+            mode=Mode.EXPLORE,
+            status=SeriesStatus.ACTIVE,
+        )
+        session.add(series)
+        return series
+
+
+@event.listens_for(Session, "before_flush")
+def _ideas_belong_to_a_series(session: Session, flush_context, instances) -> None:
+    """Every idea belongs to a series. An idea saved without one joins the creator's current series."""
+    for obj in list(session.new):
+        if isinstance(obj, Concept) and obj.series_id is None and obj.series is None:
+            obj.series = default_series(session, obj.creator_id)
