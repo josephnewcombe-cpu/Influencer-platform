@@ -121,13 +121,14 @@ class FakeModelClient:
                         {
                             "kind": "light_clip",
                             "position": 0,
-                            "instruction": f"Film 5-10 seconds that shows '{concept}' for {audience}. "
-                            "Leave space at the top of the frame for on-screen text.",
+                            "instruction": f"Film 5-10 seconds of you doing or showing '{concept}'. "
+                            "Hold the phone upright and keep yourself in the lower two thirds: "
+                            "the hook goes near the top.",
                         }
                     ],
                     "hooks": [
                         f"Nobody tells you this about {concept}",
-                        f"If you're {audience}, watch this",
+                        f"If you're {audience}, this is for you",
                         f"The {concept} mistake I made for years",
                     ],
                 }
@@ -154,7 +155,7 @@ class FakeModelClient:
         return self._r({"slots": slots, "hooks": [f"About {concept}"]})
 
     def draft_copy(self, *, concept, past_captions, n):
-        return self._r([{"hook_text": f"{concept} #{i + 1}", "caption": f"{concept} (take {i + 1})"} for i in range(n)])
+        return self._r([{"hook_text": f"{concept} #{i + 1}", "caption": concept} for i in range(n)])
 
     def tag_video(self, *, video_path, caption):
         h = int(hashlib.sha256((video_path + caption).encode()).hexdigest(), 16)
@@ -197,7 +198,7 @@ class FakeModelClient:
 
     def expand_audience(self, *, viewer, feeling):
         return self._r(
-            [f"{viewer} who feel {feeling}", f"{viewer} just starting out", f"{viewer} who have tried everything"]
+            [f"{viewer} who feel left out", f"{viewer} just starting out", f"{viewer} who have tried everything"]
         )
 
 

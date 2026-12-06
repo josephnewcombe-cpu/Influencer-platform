@@ -170,7 +170,9 @@ class GeminiModelClient:
         if fmt == "light":
             lines.append(
                 "Write a light brief: ONE slot of kind light_clip (position 0) telling the creator what 5 to 10 "
-                "second clip to film, leaving room at the top of the frame for text."
+                "second clip to film. Say what to point the camera at and what to do, like a director would "
+                "(for example 'Film yourself lacing up at the front door, phone propped at chest height'). "
+                "Keep the action in the lower two thirds of the frame: the hook text sits near the top."
             )
             if stretching and winner.get("hook"):
                 lines.append(
@@ -194,8 +196,9 @@ class GeminiModelClient:
             )
             kinds = SLOT_KINDS_FULL
         lines.append(
-            "Instructions set structure only (for example 'open with a question about X'); the words stay the "
-            "creator's own. One or two sentences per slot."
+            "Each instruction is a shot direction a busy creator can follow on their phone: what to film and "
+            "roughly how (for example 'open with a question about X, looking straight at the camera'). The "
+            "spoken words stay the creator's own. One or two short sentences per slot, no jargon."
         )
         schema = _obj(
             {

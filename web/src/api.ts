@@ -96,9 +96,35 @@ export type Me = {
   goal: 'grow' | 'sell' | 'brand'
   mode: 'explore' | 'stretch'
   onboarding: Record<string, string>
-  instagram: null | { username: string; followers_count: number; trial_eligible: string }
+  instagram: null | { username: string; followers_count: number | null; trial_eligible: string }
+  trial_min_followers: number
 }
-export type Concept = { id: string; idea: string; status: string }
+
+// Where one idea stands. The backend works it out (services/coach.py) so every screen agrees.
+export type Stage =
+  | 'no_brief'
+  | 'to_film'
+  | 'ready_to_build'
+  | 'to_approve'
+  | 'scheduled'
+  | 'live'
+  | 'paused'
+  | 'checking'
+  | 'verdict'
+  | 'won'
+  | 'retired'
+export type StageInfo = {
+  stage: Stage
+  test_id: string | null
+  brief_id: string | null
+  results_due?: string | null
+  call?: string
+  to_approve?: number
+  filled?: number
+  total?: number
+  can_build?: boolean
+}
+export type Concept = { id: string; idea: string; status: string } & Partial<StageInfo>
 export type Slot = {
   id: string
   kind: string
@@ -106,7 +132,19 @@ export type Slot = {
   instruction: string
   clip: null | { id: string; status: string; reject_reason: string | null }
 }
-export type Brief = { id: string; concept_id: string; format: string; mode: string; hooks: string[]; slots: Slot[] }
+export type Brief = {
+  id: string
+  concept_id: string
+  concept_idea: string
+  format: string
+  mode: string
+  hooks: string[]
+  slots: Slot[]
+  tested: boolean
+  filled: number
+  total: number
+  can_build: boolean
+}
 export type Variant = {
   id: string
   kind: string
@@ -116,15 +154,65 @@ export type Variant = {
   preview_url: string | null
   publish: null | { scheduled_for: string; status: string; as_trial: boolean; error: string | null }
 }
+export type RankedVariant = {
+  variant_id: string
+  hook: string
+  value: number | null
+  reach: number
+  result: string | null
+  too_few_viewers: boolean
+  winner: boolean
+}
+export type VerdictAction = { kind: 'stretch' | 'new_brief' | 'rerun' | 'new_concept'; label: string }
+export type VerdictT = {
+  id: string
+  test_id: string
+  brief_id: string | null
+  concept_id: string
+  concept_idea: string
+  round_number: number
+  call: 'winner' | 'keep_testing' | 'pivot'
+  confidence: 'low' | 'medium' | 'high'
+  headline: string
+  body: string
+  lean: string | null
+  action: VerdictAction
+  variants: RankedVariant[]
+  explanation: string | null
+  released_at: string | null
+}
+export type PauseChoice = { kind: 'ordinary' | 'wait' | 'reconnect'; label: string; primary: boolean }
+export type Pause = { reason: string; title: string; body: string; choices: PauseChoice[] }
+export type Timeline = {
+  posts: { at: string; status: string }[]
+  first_post_at: string | null
+  last_post_at: string | null
+  results_due: string | null
+}
 export type TestT = {
   id: string
   concept_id: string
+  concept_idea: string
+  brief_id: string | null
   status: string
   paused_reason: string | null
   round_number: number
   text_style: string | null
-  verdict: null | { call: string; confidence: string; explanation: string | null }
+  verdict: VerdictT | null
+  timeline: Timeline
+  pause: Pause | null
+  timezone: string | null
   variants: Variant[]
+}
+export type NextStep = StageInfo & {
+  kind: 'paused' | 'approve' | 'verdict' | 'build' | 'film' | 'brief' | 'waiting' | 'start'
+  concept_id: string | null
+  concept_idea: string | null
+  pause?: Pause
+  verdict?: VerdictT
+  timeline?: Timeline
+  waiting_count?: number
+  first?: boolean
 }
 export type Hypothesis = {
   id: string
@@ -138,5 +226,4 @@ export type Hypothesis = {
   tests_flat: number
 }
 export type PlaybookItem = { id: string; element_type: string; label: string; outcome: string; finding: string; tests: number }
-export type Alert = { id: string; kind: string; message: string; context: Record<string, string> }
-export type VerdictT = { id: string; test_id: string; call: string; confidence: string; explanation: string | null }
+export type Alert = { id: string; kind: string; message: string; context: Record<string, string>; concept_idea: string | null }
