@@ -219,6 +219,8 @@ def ingest_back_catalogue(
             session.add(post)
             session.flush()
             new += 1
+        if item.thumbnail_url:
+            post.thumbnail_url = item.thumbnail_url
         if not session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id)):
             session.add(snapshot_from_insights(post, SnapshotAge.BACKFILL, ig.insights(token, item.ig_media_id), now))
         store_comments(session, post, ig.comments(token, item.ig_media_id, acct.username))

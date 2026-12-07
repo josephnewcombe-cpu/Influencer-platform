@@ -94,7 +94,7 @@ export type Me = {
   onboarding: Record<string, string>
   instagram: null | { username: string; followers_count: number; trial_eligible: string }
 }
-export type Concept = { id: string; idea: string; status: string }
+export type Concept = { id: string; idea: string; status: string; test_status?: string | null }
 export type Slot = {
   id: string
   kind: string

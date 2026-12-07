@@ -351,6 +351,8 @@ class Post(Base):
     variant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("variant.id", ondelete="SET NULL"))
     ig_media_id: Mapped[str] = mapped_column(String(64), unique=True)
     permalink: Mapped[str | None] = mapped_column(Text)
+    # Instagram's cover image for the reel. The link expires, so it is refreshed on every ingest.
+    thumbnail_url: Mapped[str | None] = mapped_column(Text)
     caption: Mapped[str | None] = mapped_column(Text)
     duration_s: Mapped[float | None] = mapped_column(Float)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

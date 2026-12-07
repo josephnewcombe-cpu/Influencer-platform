@@ -146,7 +146,7 @@ class GraphInstagramClient:
 
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []
-        params = {"fields": "id,caption,media_product_type,permalink,timestamp,media_url", "limit": 50}
+        params = {"fields": "id,caption,media_product_type,permalink,timestamp,media_url,thumbnail_url", "limit": 50}
         path = f"{ig_user_id}/media"
         while path and len(out) < limit:
             data = self._call("GET", path, token, **params)
@@ -160,6 +160,7 @@ class GraphInstagramClient:
                         datetime.fromisoformat(m["timestamp"].replace("+0000", "+00:00")),
                         m.get("permalink"),
                         m.get("media_url"),
+                        m.get("thumbnail_url"),
                     )
                 )
             after = data.get("paging", {}).get("cursors", {}).get("after")

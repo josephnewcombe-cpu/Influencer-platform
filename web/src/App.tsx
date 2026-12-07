@@ -26,7 +26,7 @@ function Shell({ title, back, children }: { title: string; back?: string; childr
             ‹
           </Link>
         )}
-        <h1 className="text-xl font-semibold">{title}</h1>
+        <h1 className="page-title">{title}</h1>
       </header>
       <div className="space-y-4">{children}</div>
     </div>
@@ -88,7 +88,7 @@ function useNotice() {
 }
 
 function Notice({ text }: { text: string | null }) {
-  return text ? <p className="rounded-xl bg-amber-50 p-3 text-sm ring-1 ring-amber-200">{text}</p> : null
+  return text ? <p className="rounded-[20px] border border-[var(--border-ideas)] bg-white p-4 text-sm">{text}</p> : null
 }
 
 function SignIn() {
@@ -301,7 +301,7 @@ function Icon({ name, className = 'h-5 w-5' }: { name: string; className?: strin
 
 function IconTile({ name }: { name: string }) {
   return (
-    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-900">
+    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--tag-test-bg)] text-[var(--tag-test-ink)]">
       <Icon name={name} />
     </span>
   )
@@ -316,7 +316,7 @@ function SetupShell(props: { step?: number; top?: ReactNode; title: string; lead
         <div className="mb-6" aria-label={`Step ${step} of ${SETUP_STEPS.length}`}>
           <div className="flex gap-1.5">
             {SETUP_STEPS.map((s, i) => (
-              <div key={s} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-amber-500' : 'bg-stone-200'}`} />
+              <div key={s} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-[var(--chart-top)]' : 'bg-[var(--rule)]'}`} />
             ))}
           </div>
           <p className="mt-2 text-xs font-medium uppercase tracking-wide text-stone-500">
@@ -325,10 +325,10 @@ function SetupShell(props: { step?: number; top?: ReactNode; title: string; lead
         </div>
       )}
       {top}
-      <h1 className="text-[1.7rem] font-semibold leading-tight tracking-tight">{title}</h1>
+      <h1 className="page-title">{title}</h1>
       {lead && <p className="mt-2 text-stone-600">{lead}</p>}
       <div className="mt-6 flex-1 space-y-4">{children}</div>
-      <div className="sticky bottom-0 -mx-5 mt-6 space-y-2 bg-gradient-to-t from-stone-50 from-80% to-transparent px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5">
+      <div className="sticky bottom-0 -mx-5 mt-6 space-y-2 bg-gradient-to-t from-[var(--bg-page)] from-80% to-transparent px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5">
         {footer}
       </div>
     </div>
@@ -383,7 +383,7 @@ function Choice(props: { on: boolean; onClick: () => void; icon?: string; head: 
     <button
       onClick={onClick}
       aria-pressed={on}
-      className={`flex w-full items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm ring-1 transition ${on ? 'ring-2 ring-stone-900' : 'ring-stone-200'}`}
+      className={`flex w-full items-center gap-3 rounded-[28px] border bg-white px-5 py-4 text-left transition ${on ? 'border-[var(--border-highlight)]' : 'border-[var(--border-card)]'}`}
     >
       {icon && <IconTile name={icon} />}
       <span className="flex-1">
@@ -445,7 +445,7 @@ function Examples({ items, onPick }: { items: string[]; onPick: (s: string) => v
     <div className="mt-2.5 flex flex-wrap items-center gap-2">
       <span className="text-xs font-medium uppercase tracking-wide text-stone-400">Try</span>
       {items.map((s) => (
-        <button key={s} type="button" onClick={() => onPick(s)} className="rounded-full bg-white px-3 py-1.5 text-sm text-stone-700 ring-1 ring-stone-200 active:bg-stone-100">
+        <button key={s} type="button" onClick={() => onPick(s)} className="btn-pill-sm">
           {s}
         </button>
       ))}
@@ -467,7 +467,7 @@ function Onboarding({ name, onDone }: { name: string | null; onDone: () => void 
     return (
       <SetupShell
         top={
-          <span className="mb-5 mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-900">
+          <span className="mb-5 mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--tag-learn-bg)] text-[var(--tag-learn-ink)]">
             <Icon name="check" className="h-7 w-7" />
           </span>
         }
@@ -620,7 +620,7 @@ function Connect() {
         <ul className="mt-3 space-y-3.5">
           {checks.map(([head, where]) => (
             <li key={head} className="flex gap-3">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-900">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--tag-learn-bg)] text-[var(--tag-learn-ink)]">
                 <Icon name="check" className="h-3.5 w-3.5" />
               </span>
               <span>
@@ -686,63 +686,120 @@ type Growth = {
   predictor: { metric: string | null; message: string } | null
 }
 
-// New followers per day as bars, with a dot under each day a test started or a winner was called.
+const ARROW = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <line x1="5" y1="12" x2="19" y2="12" />
+    <polyline points="12 5 19 12 12 19" />
+  </svg>
+)
+const STAR = <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+const BULB = (
+  <>
+    <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+    <path d="M9 18h6" />
+    <path d="M10 22h4" />
+  </>
+)
+const Line = ({ children, ...p }: { children: ReactNode } & React.SVGProps<SVGSVGElement>) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden {...p}>
+    {children}
+  </svg>
+)
+const LearnTag = () => (
+  <span className="tag tag-learn">
+    <Line>{STAR}</Line>
+    Learn
+  </span>
+)
+const ago = (iso: string) => {
+  const days = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 86400000))
+  if (days < 1) return 'today'
+  if (days < 14) return `${days} day${days === 1 ? '' : 's'} ago`
+  if (days < 60) return `${Math.round(days / 7)} weeks ago`
+  return `${Math.round(days / 30)} months ago`
+}
+
+// Followers: the total, new followers per day as bars, and a dot on each day a test started or a winner was called.
 function GrowthCard({ g }: { g: Growth }) {
   const days = g.days.filter((d) => d.gained != null).slice(-30)
   const max = Math.max(1, ...days.map((d) => d.gained ?? 0))
   const marks = new Map(g.markers.map((m) => [m.day, m]))
-  const W = 300
-  const H = 56
-  const bw = days.length ? W / days.length : W
+  const tests = g.markers.filter((m) => m.kind === 'test').length
+  const winners = g.markers.filter((m) => m.kind === 'winner').length
+  const perDay = (n: number, over: number) => `${Math.round(n / over)} per day`
   return (
-    <section className="card">
-      <div className="flex items-end justify-between">
-        <div>
-          <p className="text-sm text-stone-500">Followers</p>
-          <p className="text-3xl font-semibold tracking-tight">{g.followers?.toLocaleString() ?? '–'}</p>
-        </div>
-        <div className="text-right text-sm">
-          {g.gained_7d != null && <p className="font-medium text-green-700">+{g.gained_7d} new this week</p>}
-          {g.gained_30d != null && <p className="text-stone-500">+{g.gained_30d} in 30 days</p>}
-        </div>
+    <section className="jcard" aria-label="Followers">
+      <span className="card-label">Followers</span>
+      <div className="follower-figure-row">
+        <span className="follower-figure">{g.followers?.toLocaleString() ?? '–'}</span>
+        <span className="follower-total-label">Total followers</span>
       </div>
       {days.length > 1 ? (
         <>
-          <svg viewBox={`0 0 ${W} ${H + 10}`} className="mt-3 w-full" role="img" aria-label="New followers per day over the last month">
-            {days.map((d, i) => {
-              const h = Math.max(2, ((d.gained ?? 0) / max) * H)
+          <div className="chart-wrap is-static" role="img" aria-label={`New followers per day over the last ${days.length} days.`}>
+            <div className="chart-tooltip">New followers per day</div>
+            {days.map((d) => {
+              const h = Math.max(3, ((d.gained ?? 0) / max) * 100)
               const m = marks.get(d.day)
               return (
-                <g key={d.day}>
-                  <rect x={i * bw + 1} y={H - h} width={Math.max(1, bw - 2)} height={h} rx={1.5} className={m ? 'fill-amber-500' : 'fill-stone-300'} />
-                  {m && <circle cx={i * bw + bw / 2} cy={H + 6} r={2.5} className={m.kind === 'winner' ? 'fill-green-600' : 'fill-amber-500'} />}
-                </g>
+                <div key={d.day} className="chart-bar-col">
+                  <div className="chart-bar is-ready" style={{ height: `${h}%` }} />
+                  {m && <span className={`chart-dot is-ready ${m.kind === 'winner' ? 'is-winner' : ''}`} style={{ bottom: `${h}%` }} />}
+                </div>
               )
             })}
-          </svg>
-          <p className="mt-1 text-xs text-stone-500">
-            New followers each day, last {days.length} days.{g.markers.length > 0 && ' Amber marks a test starting, green a winner.'}
-          </p>
+          </div>
+          <div className="follower-stats">
+            <div className="stat-group">
+              {g.gained_7d != null && (
+                <div className="stat-item">
+                  <span className="stat-strong is-muted">+{g.gained_7d} new this week</span>
+                  <span className="stat-sub">{perDay(g.gained_7d, 7)}</span>
+                </div>
+              )}
+              {g.gained_30d != null && (
+                <div className="stat-item">
+                  <span className="stat-strong">+{g.gained_30d} in 30 days</span>
+                  <span className="stat-sub">{perDay(g.gained_30d, 30)}</span>
+                </div>
+              )}
+            </div>
+            <span className="chart-range">Last {days.length} days</span>
+          </div>
+          <div className="follower-marks">
+            <span className="mark-item">
+              <Line className="mark-star" width={14} height={14}>
+                {STAR}
+              </Line>
+              {tests} test{tests === 1 ? '' : 's'} started
+            </span>
+            <span className="mark-item">
+              <Line width={14} height={14}>
+                <path d="M7 10v12" />
+                <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z" />
+              </Line>
+              {winners} winner{winners === 1 ? '' : 's'} called
+            </span>
+          </div>
         </>
       ) : (
-        <p className="mt-2 text-sm text-stone-500">
-          We’ve started recording your followers. The daily picture appears here within a day or two (Instagram only shares it for accounts over 100
-          followers).
+        <p className="card-sub" style={{ marginTop: 0 }}>
+          We’ve started recording your followers. The daily picture appears here within a day or two. Instagram only shares it for accounts over 100
+          followers.
         </p>
       )}
-      {g.predictor && <p className="mt-3 rounded-xl bg-stone-100 p-3 text-sm text-stone-700">{g.predictor.message}</p>}
+      {g.predictor && <p className="card-sub">{g.predictor.message}</p>}
     </section>
   )
 }
 
-type RemixPick = { post_id: string; label: string; value: number; permalink: string | null; published_at: string }
+type RemixPick = { post_id: string; label: string; value: number; permalink: string | null; thumbnail_url: string | null; published_at: string }
 
-// A first test with nothing to film: fresh openings on a reel that already did well.
-function RemixCard({ picks, first }: { picks: RemixPick[]; first: boolean }) {
+// A test with nothing to film: fresh openings on a reel that already did well.
+function RemixCard({ picks, first, metric }: { picks: RemixPick[]; first: boolean; metric: string }) {
   const nav = useNavigate()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState(first)
   if (!picks.length) return null
   const start = (id: string) => {
     setBusy(id)
@@ -751,42 +808,37 @@ function RemixCard({ picks, first }: { picks: RemixPick[]; first: boolean }) {
       .then((t) => nav(`/tests/${t.id}`), (e) => setError(e.message))
       .finally(() => setBusy(null))
   }
-  if (!open)
-    return (
-      <button className="btn-ghost w-full" onClick={() => setOpen(true)}>
-        Test new openings on a past reel
-      </button>
-    )
   return (
-    <section className={`card ${first ? 'ring-2 ring-amber-400' : ''}`}>
-      <h2 className="font-semibold">{first ? 'Start your first test now, no filming' : 'Test new openings on a past reel'}</h2>
-      <p className="mt-1 text-sm text-stone-600">
-        Pick one of your best reels. We write five new opening lines for it and post each as a trial reel, so only people who don’t follow you see
-        them. You approve every version first.
-      </p>
-      <ul className="mt-3 space-y-2">
+    <section className={`jcard ${first ? 'card-highlight' : ''}`} aria-label="Test new openings on a past reel">
+      <h2 className="card-title">{first ? 'Start your first test now, no filming' : 'Test new openings on a past reel'}</h2>
+      <p className="card-sub">Pick one of your best reels. We write five new opening lines and post each as a trial reel.</p>
+      <div className="reel-list">
         {picks.map((p) => (
-          <li key={p.post_id} className="rounded-xl bg-stone-100 p-3">
-            <p className="font-medium">{p.label}</p>
-            <p className="text-sm text-stone-500">
-              {new Date(p.published_at).toLocaleDateString()} · {(p.value * 1000).toFixed(1)} per 1,000 reached
-              {p.permalink && (
-                <>
-                  {' · '}
-                  <a className="underline" href={p.permalink} target="_blank" rel="noreferrer">
-                    view
-                  </a>
-                </>
+          <div key={p.post_id} className="reel-row">
+            <div className={`reel-thumb ${p.thumbnail_url ? '' : 'is-empty'}`}>
+              {p.thumbnail_url ? (
+                <img src={p.thumbnail_url} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} />
+              ) : (
+                <Line width={20} height={20}>
+                  <polygon points="6 4 20 12 6 20 6 4" />
+                </Line>
               )}
-            </p>
-            <button className="btn mt-2 w-full" disabled={busy !== null} onClick={() => start(p.post_id)}>
-              {busy === p.post_id ? 'Fetching your reel…' : 'Use this reel'}
+            </div>
+            <div className="reel-info">
+              <span className="reel-title">{p.label}</span>
+              <span className="reel-date">Reel · {ago(p.published_at)}</span>
+              <span className="reel-result">
+                {(p.value * 1000).toFixed(1)} {metric} per 1,000 reached
+              </span>
+            </div>
+            <button type="button" className={`btn-pill-sm ${busy === p.post_id ? 'is-selected' : ''}`} disabled={busy !== null} onClick={() => start(p.post_id)}>
+              <span>{busy === p.post_id ? 'Fetching…' : 'Use this reel'}</span>
+              {ARROW}
             </button>
-          </li>
+          </div>
         ))}
-      </ul>
+      </div>
       <ErrorText error={error} />
-      <p className="mt-2 text-xs text-stone-500">Best with a reel that has no big text on screen in its first three seconds.</p>
     </section>
   )
 }
@@ -807,7 +859,7 @@ function ReelsPage() {
         <article key={r.id} className="card space-y-2">
           <div className="flex items-start justify-between gap-3">
             <p className="font-medium">{r.summary ?? r.caption?.slice(0, 90) ?? 'Reel'}</p>
-            {r.value != null && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-900">{(r.value * 1000).toFixed(1)}</span>}
+            {r.value != null && <span className="tag tag-test shrink-0">{(r.value * 1000).toFixed(1)}</span>}
           </div>
           <p className="text-xs text-stone-500">
             {new Date(r.published_at).toLocaleDateString()} · {r.ours ? (r.is_trial ? 'Test version (trial reel)' : 'Test version') : 'Your own post'}
@@ -868,92 +920,204 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     return () => clearTimeout(t)
   }, [audit])
 
+  const metric = audit.data?.status === 'ready' ? metricWord(audit.data.lead_metric) : 'shares'
+  const typical = audit.data?.status === 'ready' ? audit.data.typical : 0
+  const live = audiences.data?.filter((h) => h.status !== 'dropped') ?? []
+  const findings = [
+    ...(playbook.data ?? []).map((p) => ({ key: p.id, text: p.finding, meta: p.outcome === 'works' ? 'Confirmed by your tests' : p.outcome === 'spent' ? 'Worked, now worn out' : 'Tested, made no difference' })),
+    ...(audit.data?.status === 'ready' ? audit.data.patterns : []).map((p) => ({ key: p.tag + p.value, text: p.finding.replace(/ \(\d+ reels\)\.$/, ''), meta: `(${p.reels} reels) · a hint from past posts, not yet tested` })),
+  ]
+  const ideaTag = (c: Concept) =>
+    c.status === 'won' ? (
+      <span className="tag tag-learn">Learn</span>
+    ) : c.test_status ? (
+      <span className="tag tag-test">Test</span>
+    ) : (
+      <span className="tag tag-idea">Idea</span>
+    )
+  const ideaStatus = (c: Concept) =>
+    c.status === 'won'
+      ? 'Winner'
+      : c.status === 'pivoted'
+        ? 'Moved on'
+        : c.status === 'retired'
+          ? 'Retired'
+          : c.test_status === 'building'
+            ? 'To approve'
+            : c.test_status === 'paused'
+              ? 'Paused'
+              : c.test_status === 'read'
+                ? 'Result in'
+                : c.test_status
+                  ? 'Testing'
+                  : 'Ready'
+  const [lead, ...moreThemes] = themes.data ?? []
+  const addIdea = (text: string) => api<Concept>('/concepts', { body: { idea: text } }).then((c) => nav(`/concepts/${c.id}`))
+
   return (
-    <Shell title={me.display_name ? `Hi ${me.display_name}` : 'Your tests'}>
-      <p className="text-sm text-stone-500">@{me.instagram?.username} · {me.mode === 'explore' ? 'Searching' : 'Stretching a winner'}</p>
+    <main className="jshell">
+      <header className="top-bar">
+        <div className="greeting-group">
+          <h1 className="greeting-title">{me.display_name ? `Hi ${me.display_name}` : 'Your tests'}</h1>
+          <span className="greeting-handle">@{me.instagram?.username}</span>
+        </div>
+      </header>
 
       {alerts.data?.map((a) => (
-        <div key={a.id} className="card bg-amber-50 ring-amber-200">
-          <p>{a.message}</p>
-          <div className="mt-3 flex gap-2">
+        <section key={a.id} className="jcard card-ideas" aria-label="Needs your attention">
+          <span className="card-label">Needs your attention</span>
+          <p className="finding-text">{a.message}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
             {a.context.test_id && (
-              <Link to={`/tests/${a.context.test_id}`} className="btn-ghost text-sm">
-                Open test
+              <Link to={`/tests/${a.context.test_id}`} className="btn-pill-sm">
+                <span>Open test</span>
+                {ARROW}
               </Link>
             )}
-            <button className="btn-ghost text-sm" onClick={() => api(`/alerts/${a.id}/resolve`, { method: 'POST' }).then(alerts.reload)}>
+            <button className="btn-pill-sm" onClick={() => api(`/alerts/${a.id}/resolve`, { method: 'POST' }).then(alerts.reload)}>
               Dismiss
             </button>
           </div>
-        </div>
+        </section>
       ))}
 
       {verdicts.data?.map((v) => (
-        <Link key={v.id} to={`/tests/${v.test_id}`} className="card block">
-          <p className="text-sm text-stone-500">Verdict · {v.confidence} confidence</p>
-          <p className="text-lg font-semibold">{CALL_LABEL[v.call] ?? v.call}</p>
-          {v.explanation && <p className="mt-1 text-stone-700">{v.explanation}</p>}
-        </Link>
+        <section key={v.id} className="jcard card-highlight" aria-label="Verdict">
+          <span className="card-label">Verdict · {v.confidence} confidence</span>
+          <h2 className="card-title">{CALL_LABEL[v.call] ?? v.call}</h2>
+          {v.explanation && <p className="card-sub">{v.explanation}</p>}
+          <Link to={`/tests/${v.test_id}`} className="btn-pill-dark">
+            <span>See the test</span>
+            {ARROW}
+          </Link>
+        </section>
       ))}
 
       {growth.data && <GrowthCard g={growth.data} />}
 
-      {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first />}
+      {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first metric={metric} />}
 
-      <section className="card">
-        <h2 className="mb-2 font-semibold">Your free audit</h2>
-        {!audit.data && <p className="text-stone-500">Loading…</p>}
-        {audit.data?.status === 'waiting' && <p className="text-stone-500">{audit.data.message}</p>}
+      <section className="jcard" aria-label="What works for you">
+        <span className="card-label">What works for you</span>
+        <LearnTag />
+        {!audit.data && <p className="card-sub">Loading…</p>}
+        {audit.data?.status === 'waiting' && <p className="card-sub">{audit.data.message}</p>}
         {audit.data?.status === 'ready' && (
           <>
-            <p className="text-stone-700">
-              Read {audit.data.reels_read} reels. Typically {(audit.data.typical * 1000).toFixed(1)}{' '}
-              {audit.data.lead_metric === 'shares_per_reach' ? 'shares' : audit.data.lead_metric === 'saves_per_reach' ? 'saves' : 'watch-share points'} per
-              1,000 people reached.
+            <div className="finding-list">
+              {findings.map((f) => (
+                <div key={f.key} className="finding-item">
+                  <p className="finding-text">{f.text}</p>
+                  <span className="finding-meta">{f.meta}</span>
+                </div>
+              ))}
+              {audit.data.stand_outs.slice(0, findings.length ? 1 : 3).map((s) => (
+                <div key={s.post_id} className="finding-item">
+                  <p className="finding-text">A stand-out: {s.caption?.slice(0, 70) || 'one of your reels'}</p>
+                  <span className="finding-meta">
+                    {(s.value * 1000).toFixed(1)} {metric} per 1,000 reached, against your usual {(typical * 1000).toFixed(1)}
+                  </span>
+                </div>
+              ))}
+              {findings.length === 0 && audit.data.stand_outs.length === 0 && (
+                <div className="finding-item">
+                  <p className="finding-text">Nothing stands clearly above your usual results yet</p>
+                  <span className="finding-meta">
+                    Your usual is {(typical * 1000).toFixed(1)} {metric} per 1,000 reached
+                  </span>
+                </div>
+              )}
+            </div>
+            <p className="card-sub">
+              From {audit.data.reels_read} reels{audit.data.reels_watched > 0 ? `, ${audit.data.reels_watched} of them watched` : ''}.
             </p>
-            {audit.data.stand_outs.length > 0 ? (
-              <ul className="mt-3 space-y-2">
-                {audit.data.stand_outs.map((s) => (
-                  <li key={s.post_id} className="rounded-xl bg-stone-100 p-3 text-sm">
-                    <span className="font-medium">{(s.value * 1000).toFixed(1)} per 1,000</span> · {s.caption?.slice(0, 80)}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-stone-500">Nothing stands clearly above your usual results yet.</p>
-            )}
-            {audit.data.patterns.length > 0 && (
-              <>
-                <h3 className="mt-4 text-sm font-semibold">Patterns in your past reels</h3>
-                <ul className="mt-2 space-y-2">
-                  {audit.data.patterns.map((p) => (
-                    <li key={p.tag + p.value} className="flex gap-2 text-sm">
-                      <span
-                        className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                          p.outcome === 'works' ? 'bg-green-100 text-green-800' : 'bg-stone-200 text-stone-700'
-                        }`}
-                      >
-                        {p.outcome === 'works' ? 'Better' : 'Weaker'}
-                      </span>
-                      <span>{p.finding}</span>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-2 text-xs text-stone-500">These are hints from old posts, not test results. Your tests confirm them.</p>
-              </>
-            )}
-            <Link to="/reels" className="mt-3 block text-sm font-medium underline">
-              See all your reels{audit.data.reels_watched > 0 ? ` (${audit.data.reels_watched} watched)` : ''}
+            <Link to="/reels" className="btn-pill-dark">
+              <span>See all your reels</span>
+              {ARROW}
             </Link>
           </>
         )}
       </section>
 
-      <section className="card">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="font-semibold">Audiences</h2>
+      {lead && (
+        <section className="jcard" aria-label="What your comments say">
+          <span className="card-label">What your comments say</span>
+          <div className="inline-heading">
+            <Line>
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </Line>
+            <h2 className="card-title">
+              {THEME_KIND[lead.kind] ?? lead.kind}: {lead.label}
+            </h2>
+          </div>
+          <p className="card-sub">
+            {lead.comment_count} comments{lead.reels > 1 ? ` on ${lead.reels} reels` : ''}
+          </p>
+          {lead.idea && (
+            <button type="button" className="btn-pill-dark" onClick={() => addIdea(lead.idea!)}>
+              <span>Make this video</span>
+              {ARROW}
+            </button>
+          )}
+          {moreThemes.length > 0 && (
+            <div className="finding-list card-rule">
+              {moreThemes.map((t) => (
+                <div key={t.id} className="finding-item">
+                  <p className="finding-text">
+                    {THEME_KIND[t.kind] ?? t.kind}: {t.label}
+                  </p>
+                  <span className="finding-meta">
+                    {t.comment_count} comments{t.reels > 1 ? ` on ${t.reels} reels` : ''}
+                  </span>
+                  {t.idea && (
+                    <button type="button" className="btn-pill-sm mt-2 w-fit" onClick={() => addIdea(t.idea!)}>
+                      <span>Make this video</span>
+                      {ARROW}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="jcard" aria-label="Audiences">
+        <span className="card-label">Audiences</span>
+        <LearnTag />
+        {live.length === 0 && <p className="card-sub">No audiences yet.</p>}
+        {live.map((h, i) => (
+          <div key={h.id} className={i ? 'card-rule' : ''}>
+            <div className="inline-heading">
+              <Line>{BULB}</Line>
+              <h2 className="card-title">{h.label}</h2>
+            </div>
+            <p className="card-sub">
+              {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
+              {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
+              {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
+              {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-pill-dark" onClick={() => testAudience(h)}>
+                <span>Test this audience</span>
+                {ARROW}
+              </button>
+              <button
+                type="button"
+                className="btn-pill-sm"
+                style={{ marginTop: 18 }}
+                onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
+              >
+                Not for me
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="card-rule">
           <button
-            className="text-sm text-stone-500 underline disabled:opacity-40"
+            type="button"
+            className="btn-pill-sm"
             disabled={reading}
             onClick={() => {
               setReading(true)
@@ -962,107 +1126,49 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
                 .finally(() => setReading(false))
             }}
           >
-            {reading ? 'Reading comments…' : 'Re-read comments'}
+            {reading ? 'Reading comments…' : 'Re-read my comments'}
           </button>
         </div>
-        {audiences.data?.filter((h) => h.status !== 'dropped').length === 0 && (
-          <p className="text-sm text-stone-500">No audiences yet.</p>
-        )}
-        <ul className="space-y-3">
-          {audiences.data
-            ?.filter((h) => h.status !== 'dropped')
-            .map((h) => (
-              <li key={h.id} className="rounded-xl bg-stone-100 p-3">
-                <p className="font-medium">{h.label}</p>
-                <p className="mt-1 text-sm text-stone-600">
-                  {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
-                  {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
-                  {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
-                  {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
-                </p>
-                <div className="mt-2 flex gap-4 text-sm">
-                  <button className="font-medium underline" onClick={() => testAudience(h)}>
-                    Test this audience
-                  </button>
-                  <button
-                    className="text-stone-500 underline"
-                    onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
-                  >
-                    Not for me
-                  </button>
-                </div>
-              </li>
-            ))}
-        </ul>
       </section>
 
-      {!!themes.data?.length && (
-        <section className="card">
-          <h2 className="mb-2 font-semibold">What your comments say</h2>
-          <ul className="space-y-3">
-            {themes.data.map((t) => (
-              <li key={t.id} className="rounded-xl bg-stone-100 p-3">
-                <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
-                  {THEME_KIND[t.kind] ?? t.kind} · {t.comment_count} comments{t.reels > 1 ? ` on ${t.reels} reels` : ''}
-                </p>
-                <p className="mt-0.5 font-medium">{t.label}</p>
-                {t.examples[0] && <p className="mt-1 text-sm text-stone-600">“{t.examples[0]}”</p>}
-                {t.idea && (
-                  <button
-                    className="mt-2 text-left text-sm font-medium underline"
-                    onClick={() => api<Concept>('/concepts', { body: { idea: t.idea } }).then((c) => nav(`/concepts/${c.id}`))}
-                  >
-                    Make this: {t.idea}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {!!playbook.data?.length && (
-        <section className="card">
-          <h2 className="mb-2 font-semibold">Your playbook</h2>
-          <ul className="space-y-2">
-            {playbook.data.map((p) => (
-              <li key={p.id} className="flex gap-2 text-sm">
-                <span
-                  className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                    p.outcome === 'works' ? 'bg-green-100 text-green-800' : 'bg-stone-200 text-stone-700'
-                  }`}
-                >
-                  {p.outcome === 'works' ? 'Works' : p.outcome === 'spent' ? 'Spent' : 'Flat'}
-                </span>
-                <span>{p.finding}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="space-y-2">
-        <h2 className="font-semibold">Concepts</h2>
-        {concepts.data?.map((c) => (
-          <Link key={c.id} to={`/concepts/${c.id}`} className="card flex items-center justify-between">
-            <span>{c.idea}</span>
-            <span className="text-sm text-stone-500">{c.status}</span>
-          </Link>
-        ))}
-        <div className="card space-y-2">
-          <input className="input" placeholder="A new idea to test" value={idea} onChange={(e) => setIdea(e.target.value)} />
-          <button
-            className="btn w-full"
-            disabled={idea.length < 2}
-            onClick={() => api<Concept>('/concepts', { body: { idea } }).then((c) => nav(`/concepts/${c.id}`))}
-          >
-            Add concept
-          </button>
+      <section className="jcard card-ideas" aria-label="Your ideas">
+        <div className="ideas-header">
+          <span className="card-label" style={{ marginBottom: 0 }}>
+            Your ideas
+          </span>
+          <span className="ideas-count">
+            <Line>{BULB}</Line>
+            <span>{concepts.data?.length ?? 0}</span>
+          </span>
         </div>
-        {!!concepts.data?.length && remix.data && <RemixCard picks={remix.data} first={false} />}
+        <div>
+          {concepts.data?.map((c) => (
+            <Link key={c.id} to={`/concepts/${c.id}`} className="idea-row">
+              <div className="idea-left">
+                {ideaTag(c)}
+                <span className="idea-title">{c.idea}</span>
+              </div>
+              <span className="reel-date">{ideaStatus(c)}</span>
+            </Link>
+          ))}
+        </div>
+        <form
+          className="idea-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (idea.trim().length >= 2) addIdea(idea.trim())
+          }}
+        >
+          <input className="idea-input" placeholder="Add a new video idea..." aria-label="Add a new video idea" value={idea} onChange={(e) => setIdea(e.target.value)} />
+          <button type="submit" className="btn-pill-sm" disabled={idea.trim().length < 2}>
+            Add
+          </button>
+        </form>
       </section>
 
-      <footer className="space-y-2 pt-8 text-center text-sm text-stone-400">
+      {!!concepts.data?.length && remix.data && <RemixCard picks={remix.data} first={false} metric={metric} />}
+
+      <footer className="space-y-2 pt-4 text-center" style={{ fontSize: 13, lineHeight: '17px', color: 'var(--muted)' }}>
         {me.email && <p>Signed in as {me.email}</p>}
         <p className="space-x-4">
           <button className="underline" onClick={() => api('/auth/logout', { method: 'POST' }).then(reloadMe)}>
@@ -1080,7 +1186,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </button>
         </p>
       </footer>
-    </Shell>
+    </main>
   )
 }
 
@@ -1167,7 +1273,7 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
         {SLOT_LABEL[slot.kind] ?? slot.kind} {slot.kind !== 'core' && slot.kind !== 'light_clip' ? slot.position + 1 : ''}
       </p>
       <p>{slot.instruction}</p>
-      {status === 'ready' && <p className="text-sm text-green-700">Uploaded ✓</p>}
+      {status === 'ready' && <p className="text-sm text-[var(--tag-learn-ink)]">Uploaded ✓</p>}
       {status === 'rejected' && <p className="text-sm text-red-700">{slot.clip?.reject_reason}</p>}
       {pct !== null ? (
         <div>
@@ -1280,13 +1386,13 @@ function TestPage() {
       {test.verdict && (
         <div className="card">
           <p className="text-sm text-stone-500">Verdict · {test.verdict.confidence} confidence</p>
-          <p className="text-lg font-semibold">{CALL_LABEL[test.verdict.call] ?? test.verdict.call}</p>
+          <p className="card-title">{CALL_LABEL[test.verdict.call] ?? test.verdict.call}</p>
           {test.verdict.explanation && <p className="mt-1 text-stone-700">{test.verdict.explanation}</p>}
         </div>
       )}
 
       {test.status === 'paused' && (
-        <div className="card space-y-2 bg-amber-50 ring-amber-200">
+        <div className="card space-y-2 border-[var(--border-ideas)]">
           <p>This test is paused ({test.paused_reason?.replaceAll('_', ' ')}).</p>
           <button
             className="btn w-full"

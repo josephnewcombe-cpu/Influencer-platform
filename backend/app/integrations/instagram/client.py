@@ -66,6 +66,7 @@ class MediaItem:
     published_at: datetime
     permalink: str | None = None
     media_url: str | None = None
+    thumbnail_url: str | None = None
     is_reel: bool = True
 
 

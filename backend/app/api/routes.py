@@ -417,7 +417,7 @@ def my_content(creator: Creator = Depends(current_creator), session: Session = D
         val, reach = _value(metric, _snapshot(session, post), post)
         tags = (ts.tags if ts else None) or {}
         row = {
-            **_row(post, "id", "caption", "permalink", "published_at", "is_trial"),
+            **_row(post, "id", "caption", "permalink", "thumbnail_url", "published_at", "is_trial"),
             "ours": post.variant_id is not None,
             "value": val,
             "reach": reach,
@@ -466,7 +466,11 @@ def create_concept(
 @router.get("/concepts")
 def list_concepts(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     rows = session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at))
-    return [_row(c, "id", "idea", "status") for c in rows]
+    out = []
+    for c in rows:
+        latest = session.scalar(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at.desc()))
+        out.append({**_row(c, "id", "idea", "status"), "test_status": latest.status.value if latest else None})
+    return out
 
 
 @router.get("/concepts/{concept_id}")

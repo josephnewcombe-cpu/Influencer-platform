@@ -75,6 +75,7 @@ def candidates(session: Session, creator: Creator, k: int = 3) -> list[dict]:
             "value": v,
             "reach": reach,
             "permalink": p.permalink,
+            "thumbnail_url": p.thumbnail_url,
             "published_at": p.published_at,
         }
         for v, reach, p in rows[:k]
