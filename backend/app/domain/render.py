@@ -158,7 +158,8 @@ def build_command(
     concat_in = "".join(f"[v{i}][a{i}]" for i in range(len(inputs)))
     parts.append(f"{concat_in}concat=n={len(inputs)}:v=1:a=1[vc][ac]")
     if hook_text:
-        # textfile avoids drawtext escaping rules and keeps the line breaks from wrap_hook.
+        # textfile avoids drawtext escaping rules and keeps the line breaks from wrap_hook;
+        # expansion=none stops a "%" in the hook (e.g. "100%") being read as a %{...} expression.
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as hook_file:
             hook_file.write(wrap_hook(hook_text))
         font_file = font_file or _font_file()
@@ -167,7 +168,7 @@ def build_command(
         look = TEXT_STYLES.get(text_style, TEXT_STYLES[DEFAULT_TEXT_STYLE])
         # y=20% keeps the text clear of Instagram's own controls at the top of a reel.
         parts.append(
-            f"[vc]drawtext={font}{align}textfile='{hook_file.name}':fontsize=66:line_spacing=16:{look}:"
+            f"[vc]drawtext={font}{align}textfile='{hook_file.name}':expansion=none:fontsize=66:line_spacing=16:{look}:"
             f"x=(w-text_w)/2:y=h*0.20:enable='lt(t,{hook_seconds})'[vout]"
         )
         vlabel = "[vout]"
