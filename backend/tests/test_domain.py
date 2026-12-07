@@ -67,6 +67,9 @@ def test_tag_validation_and_similarity():
         "length_s": 12,
         "sound": "voice",
         "call_to_action": "follow",
+        "summary": "a mum talks about broken sleep",
+        "intent": "make tired parents feel seen",
+        "objective": "grow",
     }
     assert validate_tags(base)["pace_cuts"] == 3
     with pytest.raises(ValueError):

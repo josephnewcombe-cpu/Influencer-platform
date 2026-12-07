@@ -200,5 +200,5 @@ def test_text_style_edit_and_approve_all(client, session, tmp_path):
 
     assert client.get("/api/me/playbook", headers=me).json() == []
     assert client.get("/api/me/hypotheses", headers=me).json() == []
-    assert client.post("/api/me/hypotheses/refresh", headers=me).json() == {"updated": 0}
+    assert client.post("/api/me/hypotheses/refresh", headers=me).json() == {"updated": 0, "themes": 0}
     assert client.get(f"/api/review/creators/{me['X-Creator-Id']}/backtest", headers=ADMIN).json()["posts"] == 0

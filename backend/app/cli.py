@@ -33,6 +33,12 @@ def migrate() -> None:
         with worker.open():
             worker.schema_manager.apply_schema()
         print("job queue tables created")
+    try:  # a deploy can change what we read from each reel, so re-read every connected account
+        with worker.open():
+            worker.configure_task("app.worker.app.refresh_accounts").defer(timestamp=0)
+        print("account refresh queued")
+    except Exception as exc:  # never fail a deploy over this; the six-hourly run will catch up
+        print(f"account refresh not queued: {exc}")
     print("database is up to date")
 
 

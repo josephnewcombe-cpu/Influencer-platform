@@ -67,6 +67,9 @@ def classify_error(payload: dict) -> InstagramError:
     return InstagramError(msg or "unknown Instagram error", raw=payload)
 
 
+COMMENT_CAP = 300  # per reel
+
+
 class GraphInstagramClient:
     def __init__(self, settings: Settings, http: httpx.Client | None = None):
         self.s = settings
@@ -175,12 +178,33 @@ class GraphInstagramClient:
             raw=data,
         )
 
-    def comments(self, token: str, ig_media_id: str) -> list[tuple[str, str, datetime]]:
-        data = self._call("GET", f"{ig_media_id}/comments", token, fields="id,text,timestamp", limit=100)
-        return [
-            (c["id"], c.get("text", ""), datetime.fromisoformat(c["timestamp"].replace("+0000", "+00:00")))
-            for c in data.get("data", [])
-        ]
+    def comments(
+        self, token: str, ig_media_id: str, exclude_username: str | None = None
+    ) -> list[tuple[str, str, datetime]]:
+        """Top-level comments and their replies, newest first, without the creator's own. The
+        username is read only to drop the creator's replies and is never returned or stored."""
+        own = (exclude_username or "").lower()
+        out: list[tuple[str, str, datetime]] = []
+
+        def take(c: dict) -> None:
+            if own and (c.get("username") or "").lower() == own:
+                return
+            if c.get("id") and c.get("timestamp"):
+                at = datetime.fromisoformat(c["timestamp"].replace("+0000", "+00:00"))
+                out.append((c["id"], c.get("text", ""), at))
+
+        params = {"fields": "id,text,timestamp,username,replies{id,text,timestamp,username}", "limit": 50}
+        while len(out) < COMMENT_CAP:
+            data = self._call("GET", f"{ig_media_id}/comments", token, **params)
+            for c in data.get("data", []):
+                take(c)
+                for r in (c.get("replies") or {}).get("data", []):
+                    take(r)
+            after = data.get("paging", {}).get("cursors", {}).get("after")
+            if not data.get("paging", {}).get("next") or not after:
+                break
+            params["after"] = after
+        return out[:COMMENT_CAP]
 
     def publishing_quota(self, token: str, ig_user_id: str) -> PublishingQuota:
         data = self._call("GET", f"{ig_user_id}/content_publishing_limit", token, fields="quota_usage,config")

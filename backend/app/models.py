@@ -413,8 +413,28 @@ class TagSet(Base):
     variant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("variant.id", ondelete="CASCADE"))
     vocabulary_version: Mapped[int] = mapped_column(Integer)
     tags: Mapped[dict] = mapped_column(JSONType)
+    # "video" when the model watched the file, "caption" when it only had the caption to go on.
+    source: Mapped[str] = mapped_column(String(16), default="caption", server_default="caption")
     model_call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("model_call.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _created()
+
+
+class CommentTheme(Base):
+    """A recurring thing viewers say in comments: a question, a request, an objection or a topic.
+
+    Held at group level with no usernames. Recomputed on each run, so rows are replaced."""
+
+    __tablename__ = "comment_theme"
+
+    id: Mapped[uuid.UUID] = _uuid()
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # question, request, objection, topic
+    label: Mapped[str] = mapped_column(Text)
+    comment_count: Mapped[int] = mapped_column(Integer, default=0)
+    post_ids: Mapped[list] = mapped_column(JSONType, default=list)
+    examples: Mapped[list] = mapped_column(JSONType, default=list)  # a few short comments, no names
+    idea: Mapped[str | None] = mapped_column(Text)  # a video idea that answers it
+    seen_at: Mapped[datetime] = _created()
 
 
 class Verdict(Base):

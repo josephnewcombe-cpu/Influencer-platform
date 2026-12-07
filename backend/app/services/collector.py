@@ -50,7 +50,7 @@ def take_snapshot(
     if lateness > LATE_AFTER:
         snap.raw = {**(snap.raw or {}), "late_by_minutes": int(lateness.total_seconds() // 60)}
     session.add(snap)
-    store_comments(session, post, ig.comments(token, post.ig_media_id))
+    store_comments(session, post, ig.comments(token, post.ig_media_id, acct.username))
     session.flush()
     return snap
 

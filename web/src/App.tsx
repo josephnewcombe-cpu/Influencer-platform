@@ -648,7 +648,86 @@ type Audit =
       reels_read: number
       typical: number
       stand_outs: { post_id: string; caption: string | null; value: number; permalink: string | null }[]
+      patterns: { tag: string; value: string; finding: string; outcome: 'works' | 'avoid'; reels: number }[]
+      reels_watched: number
     }
+
+type Theme = { id: string; kind: string; label: string; comment_count: number; reels: number; examples: string[]; idea: string | null }
+const THEME_KIND: Record<string, string> = { question: 'They ask', request: 'They want', objection: 'They doubt', topic: 'They talk about' }
+
+type Reel = {
+  id: string
+  caption: string | null
+  permalink: string | null
+  published_at: string
+  is_trial: boolean
+  ours: boolean
+  value: number | null
+  reach: number | null
+  watched: boolean
+  summary: string | null
+  intent: string | null
+  objective: string | null
+  tags: Record<string, string | null> | null
+  comment_themes: string[]
+  plan: { concept: string; audience: string | null; hook: string | null; round: number; test_id: string } | null
+}
+const OBJECTIVE: Record<string, string> = { grow: 'Reach new people', sell: 'Sell', brand: 'Brand fit', community: 'For followers', other: 'Other' }
+const metricWord = (m: string) => (m === 'shares_per_reach' ? 'shares' : m === 'saves_per_reach' ? 'saves' : 'watch-share points')
+
+function ReelsPage() {
+  const { data, error } = useLoad(() => api<{ lead_metric: string; reels: Reel[] }>('/me/content'))
+  return (
+    <Shell title="Your reels" back="/">
+      <ErrorText error={error} />
+      {!data && !error && <p className="text-stone-500">Loading…</p>}
+      {data && (
+        <p className="text-sm text-stone-500">
+          {data.reels.length} reels · {data.reels.filter((r) => r.watched).length} watched so far. Results are {metricWord(data.lead_metric)} per 1,000
+          people reached.
+        </p>
+      )}
+      {data?.reels.map((r) => (
+        <article key={r.id} className="card space-y-2">
+          <div className="flex items-start justify-between gap-3">
+            <p className="font-medium">{r.summary ?? r.caption?.slice(0, 90) ?? 'Reel'}</p>
+            {r.value != null && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-900">{(r.value * 1000).toFixed(1)}</span>}
+          </div>
+          <p className="text-xs text-stone-500">
+            {new Date(r.published_at).toLocaleDateString()} · {r.ours ? (r.is_trial ? 'Test version (trial reel)' : 'Test version') : 'Your own post'}
+            {r.objective && ` · ${OBJECTIVE[r.objective] ?? r.objective}`}
+            {!r.watched && ' · not watched yet'}
+          </p>
+          {r.intent && <p className="text-sm text-stone-700">Trying to: {r.intent}</p>}
+          {r.plan && (
+            <p className="text-sm text-stone-700">
+              Made to test “{r.plan.concept}”{r.plan.audience ? ` for ${r.plan.audience}` : ''}
+              {r.plan.hook ? `, with the hook “${r.plan.hook}”` : ''}. <Link className="underline" to={`/tests/${r.plan.test_id}`}>Round {r.plan.round}</Link>
+            </p>
+          )}
+          {r.tags && (
+            <div className="flex flex-wrap gap-1.5">
+              {[r.tags.hook_type && `${r.tags.hook_type.replace(/_/g, ' ')} hook`, r.tags.format?.replace(/_/g, ' '), r.tags.topic, r.tags.audience_cue, r.tags.feeling]
+                .filter(Boolean)
+                .map((t, i) => (
+                  <span key={i} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-700">
+                    {t}
+                  </span>
+                ))}
+            </div>
+          )}
+          {r.tags?.hook_text && <p className="text-sm text-stone-500">Opens with: “{r.tags.hook_text}”</p>}
+          {r.comment_themes.length > 0 && <p className="text-sm text-stone-500">In the comments: {r.comment_themes.join(' · ')}</p>}
+          {r.permalink && (
+            <a className="text-sm underline" href={r.permalink} target="_blank" rel="noreferrer">
+              Open on Instagram
+            </a>
+          )}
+        </article>
+      ))}
+    </Shell>
+  )
+}
 
 function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
@@ -659,6 +738,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
+  const themes = useLoad(() => api<Theme[]>('/me/themes'))
   const [idea, setIdea] = useState('')
   const [reading, setReading] = useState(false)
   const testAudience = (h: Hypothesis) =>
@@ -720,6 +800,29 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             ) : (
               <p className="mt-2 text-sm text-stone-500">Nothing stands clearly above your usual results yet.</p>
             )}
+            {audit.data.patterns.length > 0 && (
+              <>
+                <h3 className="mt-4 text-sm font-semibold">Patterns in your past reels</h3>
+                <ul className="mt-2 space-y-2">
+                  {audit.data.patterns.map((p) => (
+                    <li key={p.tag + p.value} className="flex gap-2 text-sm">
+                      <span
+                        className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+                          p.outcome === 'works' ? 'bg-green-100 text-green-800' : 'bg-stone-200 text-stone-700'
+                        }`}
+                      >
+                        {p.outcome === 'works' ? 'Better' : 'Weaker'}
+                      </span>
+                      <span>{p.finding}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-stone-500">These are hints from old posts, not test results. Your tests confirm them.</p>
+              </>
+            )}
+            <Link to="/reels" className="mt-3 block text-sm font-medium underline">
+              See all your reels{audit.data.reels_watched > 0 ? ` (${audit.data.reels_watched} watched)` : ''}
+            </Link>
           </>
         )}
       </section>
@@ -733,7 +836,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             onClick={() => {
               setReading(true)
               api('/me/hypotheses/refresh', { method: 'POST' })
-                .then(audiences.reload, () => {})
+                .then(() => (audiences.reload(), themes.reload()), () => {})
                 .finally(() => setReading(false))
             }}
           >
@@ -770,6 +873,31 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             ))}
         </ul>
       </section>
+
+      {!!themes.data?.length && (
+        <section className="card">
+          <h2 className="mb-2 font-semibold">What your comments say</h2>
+          <ul className="space-y-3">
+            {themes.data.map((t) => (
+              <li key={t.id} className="rounded-xl bg-stone-100 p-3">
+                <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+                  {THEME_KIND[t.kind] ?? t.kind} · {t.comment_count} comments{t.reels > 1 ? ` on ${t.reels} reels` : ''}
+                </p>
+                <p className="mt-0.5 font-medium">{t.label}</p>
+                {t.examples[0] && <p className="mt-1 text-sm text-stone-600">“{t.examples[0]}”</p>}
+                {t.idea && (
+                  <button
+                    className="mt-2 text-left text-sm font-medium underline"
+                    onClick={() => api<Concept>('/concepts', { body: { idea: t.idea } }).then((c) => nav(`/concepts/${c.id}`))}
+                  >
+                    Make this: {t.idea}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {!!playbook.data?.length && (
         <section className="card">
@@ -1264,6 +1392,7 @@ function Root() {
     return (
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
+        <Route path="/reels" element={<ReelsPage />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />

@@ -35,7 +35,7 @@ from app.models import (
     Variant,
     VariantKind,
 )
-from app.services import playbook
+from app.services import patterns, playbook, themes
 from app.services.verdicts import winner_for
 
 LIGHT_DEFAULT_VARIANTS = 6
@@ -59,7 +59,12 @@ def create_brief(session: Session, concept: Concept, fmt: BriefFormat, model: Mo
         target = session.get(AudienceHypothesis, concept.hypothesis_id)
         if target:  # the audience this concept is aimed at goes first
             hyps = [target.label] + [h for h in hyps if h != target.label]
-    lines = playbook.for_brief(session, creator.id)
+    # Tested findings first, then what viewers say in comments, then untested patterns in past reels.
+    lines = (
+        playbook.for_brief(session, creator.id)
+        + themes.for_brief(session, creator.id)
+        + patterns.for_brief(session, creator)
+    )
     # A brief on a concept that has already won stretches the winner; anything else explores.
     winner = winner_for(session, concept) if concept.status is ConceptStatus.WON else None
     mode = Mode.STRETCH if winner else Mode.EXPLORE

@@ -151,7 +151,7 @@ class FakeInstagramClient:
             skip_rate=r.random() * 0.6,
         )
 
-    def comments(self, token, ig_media_id):
+    def comments(self, token, ig_media_id, exclude_username=None):
         self._acct(token)
         return self.comment_store.get(ig_media_id, [])
 

@@ -17,6 +17,8 @@ from app.db import session_factory
 
 log = logging.getLogger(__name__)
 
+TAG_BATCH = 6  # reels watched per run, to keep each run short
+
 
 def _conninfo() -> str:
     return get_settings().database_url.replace("postgresql+psycopg://", "postgresql://")
@@ -85,7 +87,54 @@ def ingest_account(account_id: str) -> int:
         new = ingest_back_catalogue(s, acct, ig, cipher, model)
         creator_id = str(acct.creator_id)
     detect_audiences.defer(creator_id=creator_id)
+    tag_account.defer(account_id=account_id)
     return new
+
+
+@app.periodic(cron="15 */6 * * *")
+@app.task(queue="ingest", queueing_lock="refresh_accounts")
+def refresh_accounts(timestamp: int) -> int:
+    """Four times a day: pick up new reels and new comments on every connected account."""
+    from sqlalchemy import select
+
+    from app.models import IgAccount
+
+    with unit_of_work() as s:
+        ids = [
+            str(i)
+            for i in s.scalars(
+                select(IgAccount.id).where(IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None))
+            )
+        ]
+    for account_id in ids:
+        ingest_account.defer(account_id=account_id)
+    return len(ids)
+
+
+@app.task(queue="analyse")
+def tag_account(account_id: str) -> int:
+    """Have the model watch each reel that has no video tags yet. One reel per transaction."""
+    from app.models import IgAccount, Post
+    from app.services import tagging
+    from app.services.accounts import token_for
+
+    ig, cipher, model, storage = _deps()
+    with unit_of_work() as s:
+        acct = s.get(IgAccount, uuid.UUID(account_id))
+        if acct is None or acct.disconnected_at is not None:
+            return 0
+        sources = tagging.sources_for_account(s, acct, ig, token_for(s, acct, ig, cipher), storage)
+    done = 0
+    for post_id, source in list(sources.items())[:TAG_BATCH]:
+        try:
+            with unit_of_work() as s:
+                tagging.tag_post(s, s.get(Post, post_id), model, source)
+            done += 1
+        except Exception:
+            log.exception("could not tag post %s", post_id)
+    if len(sources) > TAG_BATCH and done:
+        tag_account.defer(account_id=account_id)  # media links expire, so start the next batch afresh
+    return done
 
 
 @app.task(queue="analyse")
@@ -93,11 +142,20 @@ def detect_audiences(creator_id: str) -> int:
     """Group recent comments by who is speaking and update the audience hypotheses."""
     from app.models import Creator
     from app.services.audience import detect_audiences as _detect
+    from app.services.themes import detect_themes
 
     _, _, model, _ = _deps()
     with unit_of_work() as s:
         creator = s.get(Creator, uuid.UUID(creator_id))
-        return len(_detect(s, creator, model)) if creator else 0
+        n = len(_detect(s, creator, model)) if creator else 0
+    try:  # what viewers say, separately, so a failure here never loses the audience update
+        with unit_of_work() as s:
+            creator = s.get(Creator, uuid.UUID(creator_id))
+            if creator:
+                detect_themes(s, creator, model)
+    except Exception:
+        log.exception("could not read comment themes for %s", creator_id)
+    return n
 
 
 @app.task(queue="render")

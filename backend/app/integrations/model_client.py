@@ -20,8 +20,9 @@ from app.models import ModelCall
 PROMPT_VERSIONS = {
     "brief": "brief-v2",
     "copy": "copy-v1",
-    "tag": f"tag-v1-vocab{VOCABULARY_VERSION}",
+    "tag": f"tag-v2-vocab{VOCABULARY_VERSION}",
     "comment_groups": "comments-v2",
+    "comment_themes": "themes-v1",
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v2",
 }
@@ -53,6 +54,7 @@ class ModelClient(Protocol):
     def draft_copy(self, *, concept: str, past_captions: list[str], n: int) -> ModelResult: ...
     def tag_video(self, *, video_path: str, caption: str) -> ModelResult: ...
     def group_comments(self, *, comments: list[str], hypotheses: list[str] = ()) -> ModelResult: ...
+    def comment_themes(self, *, comments: list[str], existing_ideas: list[str] = ()) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
 
@@ -167,7 +169,7 @@ class FakeModelClient:
             elif spec["type"] == "number":
                 tags[k] = float(h % 60)
             else:
-                tags[k] = caption[:40] if k == "hook_text" else f"{k}-{h % 7}"
+                tags[k] = caption[:40] if k in ("hook_text", "summary") else f"{k}-{h % 7}"
             h //= 7
         return self._r(validate_tags(tags))
 
@@ -190,6 +192,24 @@ class FakeModelClient:
                     match = h_i
                     break
             out.append({"label": label, "comment_indexes": idx, "hypothesis_index": match})
+        return self._r(out)
+
+    def comment_themes(self, *, comments, existing_ideas=()):
+        asks = [i for i, c in enumerate(comments) if "?" in c]
+        keys = ("please", "more of")
+        wants = [i for i, c in enumerate(comments) if "?" not in c and any(k in c.lower() for k in keys)]
+        out = []
+        if asks:
+            out.append(
+                {
+                    "kind": "question",
+                    "label": "how to do it themselves",
+                    "comment_indexes": asks,
+                    "idea": "Answer the question you get most, step by step",
+                }
+            )
+        if wants:
+            out.append({"kind": "request", "label": "more of this", "comment_indexes": wants, "idea": ""})
         return self._r(out)
 
     def word_verdict(self, *, evidence):

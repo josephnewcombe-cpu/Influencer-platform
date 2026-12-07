@@ -164,7 +164,13 @@ class GeminiModelClient:
             "Audiences being tested: " + ("; ".join(hypotheses) or "not set yet") + ".",
         ]
         if playbook:
-            lines.append("What has worked or failed for this creator so far:\n- " + "\n- ".join(playbook))
+            lines.append(
+                "What we know about this creator so far. Lines marked [works], [avoid] or [spent] come from "
+                "controlled tests and carry the most weight. Lines marked [comments] are things viewers keep "
+                "saying: where one fits this concept, let a hook or slot speak to it. Lines marked "
+                "[past reels, untested] are patterns in older posts: lean towards them but still vary.\n- "
+                + "\n- ".join(playbook)
+            )
         stretching = mode == "stretch" and bool(winner)
         if stretching:
             lines.append(
@@ -242,8 +248,13 @@ class GeminiModelClient:
             "Describe this reel using the fixed tag vocabulary. The second copy of the video is the opening "
             f"{HOOK_SECONDS} seconds at a higher frame rate: use it for hook_type, hook_text (word for word, "
             "on-screen or spoken) and opening_visual (what is on screen in the first second). audience_cue is "
-            "who the reel addresses, stated or implied. pace_cuts is the number of cuts. Keep free-text tags "
-            f"under ten words.\nCaption: {caption!r}"
+            "who the reel addresses, stated or implied. pace_cuts is the number of cuts. summary is one plain "
+            "sentence saying what happens in the reel. intent is one plain sentence saying what the reel is "
+            "trying to get the viewer to feel or do. objective is the creator's most likely aim: grow (reach new "
+            "people), sell (a product or service), brand (show off a partner or the creator's fit for one), "
+            "community (speak to existing followers) or other. Keep the other free-text tags under ten words. "
+            "If no video is attached, work from the caption alone and do not invent visuals."
+            f"\nCaption: {caption!r}"
         )
         path = Path(video_path)
         parts = [*self._video_parts(path), {"text": prompt}] if path.is_file() else [{"text": prompt}]
@@ -279,6 +290,47 @@ class GeminiModelClient:
                     }
                 )
         return self._result(groups, usage)
+
+    def comment_themes(self, *, comments, existing_ideas=()):
+        numbered = "\n".join(f"{i}: {c[:400]}" for i, c in enumerate(comments))
+        done = "\n".join(f"- {i}" for i in existing_ideas) or "(none)"
+        prompt = (
+            "These are comments on one creator's reels, numbered. Find what viewers keep SAYING, so the "
+            "creator knows what to make next. Group comments into themes of four kinds: question (the same "
+            "thing asked more than once), request (something they want the creator to make or show), "
+            "objection (a doubt, disagreement or reason it would not work for them) and topic (a subject "
+            "they keep bringing up or reacting to). Skip generic praise, emoji-only comments, tags of friends "
+            "and spam. A theme needs at least two comments; a comment belongs to at most one theme. Give at "
+            "most eight themes, strongest first. label is the theme in the viewers' own kind of words, under "
+            "twelve words, never naming or describing an individual. idea is one concrete reel the creator "
+            "could film that answers the theme, under fifteen words, written as the creator would say it; "
+            "leave idea empty if nothing useful follows or it repeats an idea already on the list below.\n"
+            f"Ideas the creator already has:\n{done}\n\nComments:\n{numbered}"
+        )
+        schema = _arr(
+            _obj(
+                {
+                    "kind": {"type": "STRING", "enum": ["question", "request", "objection", "topic"]},
+                    "label": STR,
+                    "comment_indexes": _arr(INT),
+                    "idea": STR,
+                }
+            )
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.3)
+        themes = []
+        for t in out[:8]:
+            idx = sorted({i for i in t.get("comment_indexes", []) if 0 <= i < len(comments)})
+            if idx and t.get("label"):
+                themes.append(
+                    {
+                        "kind": t["kind"],
+                        "label": t["label"].strip(),
+                        "comment_indexes": idx,
+                        "idea": (t.get("idea") or "").strip(),
+                    }
+                )
+        return self._result(themes, usage)
 
     def word_verdict(self, *, evidence):
         prompt = (

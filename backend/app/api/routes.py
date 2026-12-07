@@ -38,11 +38,12 @@ from app.models import (
     Post,
     PublishAttempt,
     Slot,
+    TagSet,
     Test,
     Variant,
     Verdict,
 )
-from app.services import accounts, audience, backtest, builder, publisher, verdicts
+from app.services import accounts, audience, backtest, builder, patterns, publisher, themes, verdicts
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
@@ -266,9 +267,17 @@ def list_hypotheses(creator: Creator = Depends(current_creator), session: Sessio
 @router.post("/me/hypotheses/refresh")
 def refresh_hypotheses(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     """Re-read recent comments for audience signals now, instead of waiting for the background run."""
-    found = audience.detect_audiences(session, creator, get_model_client())
+    model = get_model_client()
+    found = audience.detect_audiences(session, creator, model)
     session.commit()
-    return {"updated": len(found)}
+    said = themes.detect_themes(session, creator, model)
+    session.commit()
+    # Also fetch anything new from Instagram in the background: new reels, new comments, videos to watch.
+    for acct_id in session.scalars(
+        select(IgAccount.id).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
+    ):
+        jobs.defer("ingest_account", account_id=str(acct_id))
+    return {"updated": len(found), "themes": len(said)}
 
 
 @router.post("/hypotheses/{hypothesis_id}/drop", status_code=204)
@@ -324,7 +333,81 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
         "stand_outs": [
             {**t, "caption": by_id[t["post_id"]].caption, "permalink": by_id[t["post_id"]].permalink} for t in top
         ],
+        "patterns": patterns.find(session, creator)[:5],
+        "reels_watched": _watched(session, acct_ids),
     }
+
+
+def _watched(session: Session, acct_ids) -> int:
+    """How many reels the model has watched, as opposed to read the caption of."""
+    post_ids = select(Post.id).where(Post.ig_account_id.in_(acct_ids)).scalar_subquery()
+    rows = session.scalars(select(TagSet.post_id).where(TagSet.post_id.in_(post_ids), TagSet.source == "video"))
+    return len(set(rows))
+
+
+@router.get("/me/themes")
+def my_themes(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """What viewers keep saying in comments, each with a video idea where one follows."""
+    have = {c.idea.strip().lower() for c in session.scalars(select(Concept).where(Concept.creator_id == creator.id))}
+    return [
+        {
+            **_row(t, "id", "kind", "label", "comment_count", "examples"),
+            "reels": len(t.post_ids or []),
+            "idea": t.idea if t.idea and t.idea.strip().lower() not in have else None,
+        }
+        for t in themes.current(session, creator.id)
+    ]
+
+
+@router.get("/me/content")
+def my_content(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Every reel we know about, with what it is, what it was for and how it did."""
+    metric = LEAD_METRIC_FOR_GOAL[creator.goal]
+    acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == creator.id)))
+    said: dict[str, list[str]] = {}
+    for t in themes.current(session, creator.id):
+        for pid in t.post_ids or []:
+            said.setdefault(pid, []).append(t.label)
+    out = []
+    posts = session.scalars(
+        select(Post).where(Post.ig_account_id.in_(acct_ids)).order_by(Post.published_at.desc()).limit(200)
+    )
+    for post in posts:
+        ts = session.scalar(select(TagSet).where(TagSet.post_id == post.id).order_by(TagSet.created_at.desc()))
+        val, reach = _value(metric, _snapshot(session, post), post)
+        tags = (ts.tags if ts else None) or {}
+        row = {
+            **_row(post, "id", "caption", "permalink", "published_at", "is_trial"),
+            "ours": post.variant_id is not None,
+            "value": val,
+            "reach": reach,
+            "watched": bool(ts and ts.source == "video"),
+            "summary": tags.get("summary"),
+            "intent": tags.get("intent"),
+            "objective": tags.get("objective"),
+            "tags": {k: tags.get(k) for k in ("hook_type", "hook_text", "format", "topic", "audience_cue", "feeling")}
+            if tags
+            else None,
+            "comment_themes": said.get(str(post.id), []),
+            "plan": None,
+        }
+        if post.variant_id:  # one of our test versions: record what it was made to find out
+            variant = session.get(Variant, post.variant_id)
+            test = session.get(Test, variant.test_id) if variant else None
+            concept = session.get(Concept, test.concept_id) if test else None
+            hyp = session.get(AudienceHypothesis, concept.hypothesis_id) if concept and concept.hypothesis_id else None
+            if concept:
+                row["plan"] = {
+                    "concept": concept.idea,
+                    "audience": hyp.label if hyp else None,
+                    "goal": creator.goal.value,
+                    "measured_by": test.lead_metric.value,
+                    "hook": (variant.recipe or {}).get("hook_text"),
+                    "round": test.round_number,
+                    "test_id": str(test.id),
+                }
+        out.append(row)
+    return {"lead_metric": metric.value, "reels": out}
 
 
 # --- Concepts, briefs, clips -----------------------------------------------------------------

@@ -24,7 +24,7 @@ from fastapi import FastAPI
 from procrastinate import exceptions
 
 from app.worker.app import app as worker
-from app.worker.app import collect_due, publish_due
+from app.worker.app import collect_due, publish_due, refresh_accounts
 
 log = logging.getLogger(__name__)
 _draining = asyncio.Lock()
@@ -45,6 +45,8 @@ async def queue_periodic(now: float) -> list[str]:
     due = [publish_due]
     if int(now // 60) % 10 == 0:
         due.append(collect_due)
+    if int(now // 60) % 360 == 15:
+        due.append(refresh_accounts)
     for task in due:
         try:
             await task.defer_async(timestamp=int(now))
