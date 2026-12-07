@@ -98,7 +98,7 @@ class InviteIn(BaseModel):
 
 class OnboardingIn(BaseModel):
     viewer: str = Field(min_length=2, description="The one viewer the content is for")
-    feeling: str = Field(min_length=2, description="What she feels but hasn't said")
+    feeling: str = Field(default="", description="What is on that viewer's mind (optional)")
     when: str | None = None
     stops_to_watch: str | None = None
     goal: Goal | None = None
@@ -205,6 +205,14 @@ def onboarding(
     creator.onboarding = body.model_dump(mode="json", exclude_none=True)
     if body.goal:
         creator.goal = body.goal
+    # With Instagram connected first, what the creator already posts sharpens the suggestions.
+    captions = session.scalars(
+        select(Post.caption)
+        .join(IgAccount, Post.ig_account_id == IgAccount.id)
+        .where(IgAccount.creator_id == creator.id, Post.variant_id.is_(None), Post.caption.is_not(None))
+        .order_by(Post.published_at.desc())
+        .limit(12)
+    ).all()
     suggestions, _ = logged_call(
         session,
         get_model_client(),
@@ -214,6 +222,7 @@ def onboarding(
         creator_id=creator.id,
         viewer=body.viewer,
         feeling=body.feeling,
+        captions=[c[:200] for c in captions if c.strip()],
     )
     session.commit()
     return {"suggestions": suggestions}

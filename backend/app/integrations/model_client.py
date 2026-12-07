@@ -23,7 +23,7 @@ PROMPT_VERSIONS = {
     "tag": f"tag-v1-vocab{VOCABULARY_VERSION}",
     "comment_groups": "comments-v2",
     "verdict_wording": "verdict-words-v1",
-    "audience_expand": "audience-v1",
+    "audience_expand": "audience-v2",
 }
 
 
@@ -54,7 +54,7 @@ class ModelClient(Protocol):
     def tag_video(self, *, video_path: str, caption: str) -> ModelResult: ...
     def group_comments(self, *, comments: list[str], hypotheses: list[str] = ()) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
-    def expand_audience(self, *, viewer: str, feeling: str) -> ModelResult: ...
+    def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
 
 
 def logged_call(
@@ -195,10 +195,9 @@ class FakeModelClient:
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())
 
-    def expand_audience(self, *, viewer, feeling):
-        return self._r(
-            [f"{viewer} who feel {feeling}", f"{viewer} just starting out", f"{viewer} who have tried everything"]
-        )
+    def expand_audience(self, *, viewer, feeling, captions=None):
+        first = f"{viewer} who feel {feeling}" if feeling.strip() else f"{viewer} looking for quick wins"
+        return self._r([first, f"{viewer} just starting out", f"{viewer} who have tried everything"])
 
 
 def get_model_client() -> ModelClient:

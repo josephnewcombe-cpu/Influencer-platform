@@ -255,43 +255,120 @@ function DeletionStatus() {
   )
 }
 
+// First run, in four short steps: you, Instagram, who you film for, which groups to test.
+const SETUP_STEPS = 4
+
+function Steps({ n }: { n: number }) {
+  return (
+    <div aria-label={`Step ${n} of ${SETUP_STEPS}`}>
+      <p className="mb-1 text-sm text-stone-500">
+        Step {n} of {SETUP_STEPS}
+      </p>
+      <div className="flex gap-1">
+        {Array.from({ length: SETUP_STEPS }, (_, i) => (
+          <div key={i} className={`h-1 flex-1 rounded-full ${i < n ? 'bg-stone-900' : 'bg-stone-200'}`} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Welcome({ onStart }: { onStart: () => void }) {
+  const how = [
+    ['Film once', 'We tell you what to film. One short shoot is enough.'],
+    ['We make the versions', 'Your clip becomes several reels with different openings, posted as trial reels so your followers don’t see them.'],
+    ['You get a plain answer', 'After a few days: keep going with a winner, keep testing, or try something new.'],
+  ]
+  return (
+    <Shell title="Find out what works, faster">
+      <div className="card space-y-4">
+        {how.map(([head, body], i) => (
+          <div key={head} className="flex gap-3">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-stone-900 text-sm font-medium text-white">
+              {i + 1}
+            </span>
+            <div>
+              <p className="font-medium">{head}</p>
+              <p className="text-sm text-stone-600">{body}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-stone-500">
+        Setting up takes about two minutes: your name, your Instagram, and who you make videos for. Nothing is posted
+        without your OK.
+      </p>
+      <button className="btn w-full" onClick={onStart}>
+        Get started
+      </button>
+    </Shell>
+  )
+}
+
+const GOALS = [
+  ['grow', 'Grow my following', 'We judge each reel by how often people share it.'],
+  ['sell', 'Sell something', 'We judge each reel by how often people save it.'],
+  ['brand', 'Win brand deals', 'We judge each reel by how much of it people watch.'],
+] as const
+
 function Profile({ onDone }: { onDone: () => void }) {
+  const [started, setStarted] = useState(false)
   const [name, setName] = useState('')
   const [goal, setGoal] = useState<'grow' | 'sell' | 'brand'>('grow')
   const [error, setError] = useState<string | null>(null)
+  if (!started) return <Welcome onStart={() => setStarted(true)} />
   return (
-    <Shell title="Welcome">
+    <Shell title="About you">
+      <Steps n={1} />
       <div className="card space-y-4">
         <div>
           <label className="label" htmlFor="name">
-            Your name
+            Your first name
           </label>
           <input id="name" className="input" autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div>
-          <span className="label">What are you after?</span>
-          <div className="grid grid-cols-3 gap-2">
-            {(['grow', 'sell', 'brand'] as const).map((g) => (
+          <span className="label">What do you want most from Instagram right now?</span>
+          <div className="space-y-2">
+            {GOALS.map(([g, head, hint]) => (
               <button
                 key={g}
                 onClick={() => setGoal(g)}
-                className={`rounded-xl border px-2 py-3 text-sm ${goal === g ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
+                aria-pressed={goal === g}
+                className={`w-full rounded-xl border px-3 py-3 text-left ${goal === g ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
               >
-                {g === 'grow' ? 'Grow' : g === 'sell' ? 'Sell' : 'Brand deals'}
+                <span className="block font-medium">{head}</span>
+                <span className={`block text-sm ${goal === g ? 'text-stone-300' : 'text-stone-500'}`}>{hint}</span>
               </button>
             ))}
           </div>
+          <p className="mt-2 text-sm text-stone-500">You can change this later.</p>
         </div>
         <button
           className="btn w-full"
           disabled={name.trim().length < 1}
           onClick={() => api('/me', { method: 'PATCH', body: { display_name: name, goal } }).then(onDone, (e) => setError(e.message))}
         >
-          Start
+          Next
         </button>
         <ErrorText error={error} />
       </div>
     </Shell>
+  )
+}
+
+const VIEWER_EXAMPLES = ['mums of toddlers', 'new runners', 'first-time home buyers']
+const FEELING_EXAMPLES = ['They feel alone at 3am', 'They think they’re too slow to join a club', 'They’re scared of getting it wrong']
+
+function Examples({ items, onPick }: { items: string[]; onPick: (s: string) => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {items.map((s) => (
+        <button key={s} type="button" onClick={() => onPick(s)} className="rounded-full border border-stone-300 px-3 py-1 text-sm text-stone-600">
+          {s}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -302,56 +379,87 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   const [picked, setPicked] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [thinking, setThinking] = useState(false)
+  useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
 
   if (suggestions)
     return (
-      <Shell title="Pick up to three audiences to test">
-        <p className="text-stone-600">Each one becomes a hypothesis. Your first briefs test them against each other.</p>
+      <Shell title="Which groups should we test?">
+        <Steps n={4} />
+        <p className="text-stone-600">
+          These are groups your videos could be for. Pick up to three and your first tests will show which one responds
+          best. You can change them later.
+        </p>
         {suggestions.map((s) => (
           <button
             key={s}
             onClick={() => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : p.length < 3 ? [...p, s] : p))}
-            className={`card w-full text-left ${picked.includes(s) ? 'ring-2 ring-stone-900' : ''}`}
+            aria-pressed={picked.includes(s)}
+            className={`card flex w-full items-center gap-3 text-left ${picked.includes(s) ? 'ring-2 ring-stone-900' : ''}`}
           >
-            {s}
+            <span
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-sm ${picked.includes(s) ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
+            >
+              {picked.includes(s) ? '✓' : ''}
+            </span>
+            <span>{s}</span>
           </button>
         ))}
+        <p className="text-sm text-stone-500">{picked.length} of 3 picked</p>
         <button
           className="btn w-full"
           disabled={!picked.length}
           onClick={() => api('/me/hypotheses', { body: { labels: picked } }).then(onDone, (e) => setError(e.message))}
         >
-          Continue
+          Finish
         </button>
         <ErrorText error={error} />
       </Shell>
     )
 
   return (
-    <Shell title="Who is it for?">
+    <Shell title="Who do you make videos for?">
+      <Steps n={3} />
       <div className="card space-y-4">
         <div>
-          <label className="label">The one viewer your content is for</label>
-          <input className="input" placeholder="e.g. mums of toddlers" value={viewer} onChange={(e) => setViewer(e.target.value)} />
+          <label className="label" htmlFor="viewer">
+            Picture one person you’d love to reach. Who are they?
+          </label>
+          <input id="viewer" className="input" placeholder="e.g. mums of toddlers" value={viewer} onChange={(e) => setViewer(e.target.value)} />
+          <Examples items={VIEWER_EXAMPLES} onPick={setViewer} />
         </div>
         <div>
-          <label className="label">What does she feel but hasn't said?</label>
-          <textarea className="input" rows={3} value={feeling} onChange={(e) => setFeeling(e.target.value)} />
+          <label className="label" htmlFor="feeling">
+            What’s on their mind that your videos speak to? <span className="font-normal text-stone-400">(optional)</span>
+          </label>
+          <textarea
+            id="feeling"
+            className="input"
+            rows={3}
+            placeholder="A worry, a wish or a frustration, in your own words"
+            value={feeling}
+            onChange={(e) => setFeeling(e.target.value)}
+          />
+          <Examples items={FEELING_EXAMPLES} onPick={setFeeling} />
         </div>
+        <p className="text-sm text-stone-500">A rough answer is fine. We use it to suggest groups to test next.</p>
         <button
           className="btn w-full"
-          disabled={viewer.length < 2 || feeling.length < 2 || thinking}
+          disabled={viewer.trim().length < 2 || thinking}
           onClick={() => {
             setThinking(true)
+            setError(null)
             api<{ suggestions: string[] }>('/me/onboarding', { method: 'PUT', body: { viewer, feeling } })
               .then(
-                (r) => setSuggestions(r.suggestions),
+                (r) => {
+                  setSuggestions(r.suggestions)
+                  setPicked(r.suggestions.slice(0, 1))
+                },
                 (e) => setError(e.message),
               )
               .finally(() => setThinking(false))
           }}
         >
-          {thinking ? 'Thinking…' : 'Next'}
+          {thinking ? 'Finding groups…' : 'Next'}
         </button>
         <ErrorText error={error} />
       </div>
@@ -363,11 +471,19 @@ function Connect() {
   const [error, setError] = useState<string | null>(null)
   const notice = useNotice()
   return (
-    <Shell title="Connect Instagram">
+    <Shell title="Connect your Instagram">
+      <Steps n={2} />
       <Notice text={notice} />
       <div className="card space-y-3">
-        <p>We publish your variants as trial reels and read their results. You approve every post first.</p>
-        <p className="text-sm text-stone-500">Needs a professional (creator or business) account.</p>
+        <p>We read how your past reels did, post your test versions as trial reels, and read their results. You approve every post first.</p>
+        <div>
+          <p className="label">Before you tap the button, check:</p>
+          <ul className="space-y-1 text-sm text-stone-600">
+            <li>• Your Instagram is a Creator or Business account (Instagram settings → Account type and tools).</li>
+            <li>• It’s linked to a Facebook Page (Instagram → Edit profile → Page).</li>
+            <li>• You know your Facebook login. Instagram connects through Facebook.</li>
+          </ul>
+        </div>
         <button
           className="btn w-full"
           onClick={() =>
@@ -377,8 +493,9 @@ function Connect() {
             )
           }
         >
-          Continue with Instagram
+          Continue with Facebook
         </button>
+        <p className="text-sm text-stone-500">On the Facebook screen, tick your Page and your Instagram account, and allow everything it asks for.</p>
         <ErrorText error={error} />
       </div>
     </Shell>
@@ -1005,8 +1122,9 @@ function Root() {
     if (me === null) return null
     if (me === 'none') return <SignIn />
     if (!me.display_name) return <Profile onDone={loadMe} />
-    if (!me.onboarding?.viewer) return <Onboarding onDone={loadMe} />
+    // Instagram before the questions: it is the step most likely to need fixing, so find out early.
     if (!me.instagram) return <Connect />
+    if (!me.onboarding?.viewer) return <Onboarding onDone={loadMe} />
     return (
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />

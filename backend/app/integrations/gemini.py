@@ -134,13 +134,20 @@ class GeminiModelClient:
 
     # --- ModelClient ---
 
-    def expand_audience(self, *, viewer, feeling):
+    def expand_audience(self, *, viewer, feeling, captions=None):
+        mind = f" What is on that viewer's mind, in the creator's words: {feeling!r}." if feeling.strip() else ""
+        recent = (
+            "\nCaptions from their recent reels, as a guide to what they actually post:\n"
+            + "\n".join(f"- {c}" for c in captions)
+            if captions
+            else ""
+        )
         prompt = (
-            f"A creator says their content is for: {viewer!r}. What that viewer feels but has not said: "
-            f"{feeling!r}.\nSuggest six specific audiences worth testing. Each is one short phrase naming who "
-            "they are and the unspoken feeling or situation, different enough from the others that content "
-            "made for one would not suit another. Stay close to what the creator said; do not add medical or "
-            "other sensitive labels they did not use."
+            f"A creator says they make videos for: {viewer!r}.{mind}{recent}\n"
+            "Suggest six specific groups of viewers worth testing. Each is one short, everyday phrase a "
+            "creator would say out loud: who they are and the situation or worry they are in. No marketing "
+            "jargon. Make them different enough that a video made for one would not suit another. Stay close "
+            "to what the creator said; do not add medical or other sensitive labels they did not use."
         )
         out, usage = self._generate([{"text": prompt}], _arr(STR))
         return self._result([s.strip() for s in out if s.strip()][:6], usage)
