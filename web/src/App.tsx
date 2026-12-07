@@ -256,18 +256,78 @@ function DeletionStatus() {
 }
 
 // First run, in four short steps: you, Instagram, who you film for, which groups to test.
-const SETUP_STEPS = 4
+const SETUP_STEPS = ['About you', 'Instagram', 'Your viewer', 'Groups to test']
 
-function Steps({ n }: { n: number }) {
+const ICONS: Record<string, ReactNode> = {
+  camera: (
+    <>
+      <path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <circle cx="12" cy="12.5" r="3.5" />
+    </>
+  ),
+  copies: (
+    <>
+      <rect x="8" y="3" width="12" height="14" rx="2" />
+      <path d="M4 7v12a2 2 0 0 0 2 2h9" />
+    </>
+  ),
+  chart: <path d="M4 5v14h16M8 15l3-4 3 2 4-6" />,
+  share: <path d="M4 13v6h16v-6M12 15V4M8 8l4-4 4 4" />,
+  bookmark: <path d="M6 4h12v16l-6-4-6 4z" />,
+  eye: (
+    <>
+      <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </>
+  ),
+  check: <path d="M5 12.5l4.5 4.5L19 7" />,
+}
+
+function Icon({ name, className = 'h-5 w-5' }: { name: string; className?: string }) {
   return (
-    <div aria-label={`Step ${n} of ${SETUP_STEPS}`}>
-      <p className="mb-1 text-sm text-stone-500">
-        Step {n} of {SETUP_STEPS}
-      </p>
-      <div className="flex gap-1">
-        {Array.from({ length: SETUP_STEPS }, (_, i) => (
-          <div key={i} className={`h-1 flex-1 rounded-full ${i < n ? 'bg-stone-900' : 'bg-stone-200'}`} />
-        ))}
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {ICONS[name]}
+    </svg>
+  )
+}
+
+function IconTile({ name }: { name: string }) {
+  return (
+    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-900">
+      <Icon name={name} />
+    </span>
+  )
+}
+
+// One screen of setup: progress on top, the question, and the main button pinned in thumb reach.
+function SetupShell(props: { step?: number; top?: ReactNode; title: string; lead?: string; children: ReactNode; footer: ReactNode }) {
+  const { step, top, title, lead, children, footer } = props
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col px-5 pt-[max(1.25rem,env(safe-area-inset-top))]">
+      {step && (
+        <div className="mb-6" aria-label={`Step ${step} of ${SETUP_STEPS.length}`}>
+          <div className="flex gap-1.5">
+            {SETUP_STEPS.map((s, i) => (
+              <div key={s} className={`h-1.5 flex-1 rounded-full ${i < step ? 'bg-amber-500' : 'bg-stone-200'}`} />
+            ))}
+          </div>
+          <p className="mt-2 text-xs font-medium uppercase tracking-wide text-stone-500">
+            Step {step} of {SETUP_STEPS.length} · {SETUP_STEPS[step - 1]}
+          </p>
+        </div>
+      )}
+      {top}
+      <h1 className="text-[1.7rem] font-semibold leading-tight tracking-tight">{title}</h1>
+      {lead && <p className="mt-2 text-stone-600">{lead}</p>}
+      <div className="mt-6 flex-1 space-y-4">{children}</div>
+      <div className="sticky bottom-0 -mx-5 mt-6 space-y-2 bg-gradient-to-t from-stone-50 from-80% to-transparent px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5">
+        {footer}
       </div>
     </div>
   )
@@ -275,41 +335,65 @@ function Steps({ n }: { n: number }) {
 
 function Welcome({ onStart }: { onStart: () => void }) {
   const how = [
-    ['Film once', 'We tell you what to film. One short shoot is enough.'],
-    ['We make the versions', 'Your clip becomes several reels with different openings, posted as trial reels so your followers don’t see them.'],
-    ['You get a plain answer', 'After a few days: keep going with a winner, keep testing, or try something new.'],
+    ['camera', 'Film once', 'We tell you what to film. One short shoot is enough.'],
+    ['copies', 'We make the versions', 'Your clip becomes several reels with different openings, posted as trial reels so your followers don’t see them.'],
+    ['chart', 'You get a plain answer', 'After a few days: keep going with a winner, keep testing, or try something new.'],
   ]
   return (
-    <Shell title="Find out what works, faster">
-      <div className="card space-y-4">
-        {how.map(([head, body], i) => (
-          <div key={head} className="flex gap-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-stone-900 text-sm font-medium text-white">
-              {i + 1}
-            </span>
+    <SetupShell
+      top={<img src="/icon.svg" alt="" className="mb-5 mt-4 h-12 w-12 rounded-2xl" />}
+      title="Find out what works, faster"
+      lead="Stop guessing which reel will land. Test a few versions and let the numbers tell you."
+      footer={
+        <>
+          <button className="btn w-full" onClick={onStart}>
+            Get started
+          </button>
+          <p className="text-center text-sm text-stone-500">About two minutes. Nothing is posted without your OK.</p>
+        </>
+      }
+    >
+      <ol className="space-y-5">
+        {how.map(([icon, head, body]) => (
+          <li key={head} className="flex gap-4">
+            <IconTile name={icon} />
             <div>
               <p className="font-medium">{head}</p>
-              <p className="text-sm text-stone-600">{body}</p>
+              <p className="text-sm leading-relaxed text-stone-600">{body}</p>
             </div>
-          </div>
+          </li>
         ))}
-      </div>
-      <p className="text-sm text-stone-500">
-        Setting up takes about two minutes: your name, your Instagram, and who you make videos for. Nothing is posted
-        without your OK.
-      </p>
-      <button className="btn w-full" onClick={onStart}>
-        Get started
-      </button>
-    </Shell>
+      </ol>
+    </SetupShell>
   )
 }
 
 const GOALS = [
-  ['grow', 'Grow my following', 'We judge each reel by how often people share it.'],
-  ['sell', 'Sell something', 'We judge each reel by how often people save it.'],
-  ['brand', 'Win brand deals', 'We judge each reel by how much of it people watch.'],
+  ['grow', 'share', 'Grow my following', 'We judge each reel by how often people share it.'],
+  ['sell', 'bookmark', 'Sell something', 'We judge each reel by how often people save it.'],
+  ['brand', 'eye', 'Win brand deals', 'We judge each reel by how much of it people watch.'],
 ] as const
+
+// A big tappable choice with a tick on the right when chosen.
+function Choice(props: { on: boolean; onClick: () => void; icon?: string; head: string; hint?: string }) {
+  const { on, onClick, icon, head, hint } = props
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      className={`flex w-full items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm ring-1 transition ${on ? 'ring-2 ring-stone-900' : 'ring-stone-200'}`}
+    >
+      {icon && <IconTile name={icon} />}
+      <span className="flex-1">
+        <span className="block font-medium">{head}</span>
+        {hint && <span className="block text-sm text-stone-500">{hint}</span>}
+      </span>
+      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${on ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300 text-transparent'}`}>
+        <Icon name="check" className="h-4 w-4" />
+      </span>
+    </button>
+  )
+}
 
 function Profile({ onDone }: { onDone: () => void }) {
   const [started, setStarted] = useState(false)
@@ -318,32 +402,10 @@ function Profile({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null)
   if (!started) return <Welcome onStart={() => setStarted(true)} />
   return (
-    <Shell title="About you">
-      <Steps n={1} />
-      <div className="card space-y-4">
-        <div>
-          <label className="label" htmlFor="name">
-            Your first name
-          </label>
-          <input id="name" className="input" autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <div>
-          <span className="label">What do you want most from Instagram right now?</span>
-          <div className="space-y-2">
-            {GOALS.map(([g, head, hint]) => (
-              <button
-                key={g}
-                onClick={() => setGoal(g)}
-                aria-pressed={goal === g}
-                className={`w-full rounded-xl border px-3 py-3 text-left ${goal === g ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
-              >
-                <span className="block font-medium">{head}</span>
-                <span className={`block text-sm ${goal === g ? 'text-stone-300' : 'text-stone-500'}`}>{hint}</span>
-              </button>
-            ))}
-          </div>
-          <p className="mt-2 text-sm text-stone-500">You can change this later.</p>
-        </div>
+    <SetupShell
+      step={1}
+      title="First, a bit about you"
+      footer={
         <button
           className="btn w-full"
           disabled={name.trim().length < 1}
@@ -351,9 +413,25 @@ function Profile({ onDone }: { onDone: () => void }) {
         >
           Next
         </button>
-        <ErrorText error={error} />
+      }
+    >
+      <div>
+        <label className="label" htmlFor="name">
+          Your first name
+        </label>
+        <input id="name" className="input" autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
-    </Shell>
+      <div>
+        <span className="label">What do you want most from Instagram right now?</span>
+        <div className="space-y-2.5">
+          {GOALS.map(([g, icon, head, hint]) => (
+            <Choice key={g} on={goal === g} onClick={() => setGoal(g)} icon={icon} head={head} hint={hint} />
+          ))}
+        </div>
+        <p className="mt-2 text-sm text-stone-500">You can change this later.</p>
+      </div>
+      <ErrorText error={error} />
+    </SetupShell>
   )
 }
 
@@ -362,9 +440,10 @@ const FEELING_EXAMPLES = ['They feel alone at 3am', 'They think they’re too sl
 
 function Examples({ items, onPick }: { items: string[]; onPick: (s: string) => void }) {
   return (
-    <div className="mt-2 flex flex-wrap gap-2">
+    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium uppercase tracking-wide text-stone-400">Try</span>
       {items.map((s) => (
-        <button key={s} type="button" onClick={() => onPick(s)} className="rounded-full border border-stone-300 px-3 py-1 text-sm text-stone-600">
+        <button key={s} type="button" onClick={() => onPick(s)} className="rounded-full bg-white px-3 py-1.5 text-sm text-stone-700 ring-1 ring-stone-200 active:bg-stone-100">
           {s}
         </button>
       ))}
@@ -372,76 +451,90 @@ function Examples({ items, onPick }: { items: string[]; onPick: (s: string) => v
   )
 }
 
-function Onboarding({ onDone }: { onDone: () => void }) {
+function Onboarding({ name, onDone }: { name: string | null; onDone: () => void }) {
   const [viewer, setViewer] = useState('')
   const [feeling, setFeeling] = useState('')
   const [suggestions, setSuggestions] = useState<string[] | null>(null)
   const [picked, setPicked] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [thinking, setThinking] = useState(false)
+  const [finished, setFinished] = useState(false)
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
+
+  if (finished)
+    return (
+      <SetupShell
+        top={
+          <span className="mb-5 mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-900">
+            <Icon name="check" className="h-7 w-7" />
+          </span>
+        }
+        title={`You’re all set${name ? `, ${name}` : ''}`}
+        lead="Here’s what happens from here."
+        footer={
+          <button className="btn w-full" onClick={onDone}>
+            Go to my home screen
+          </button>
+        }
+      >
+        <ol className="space-y-5">
+          <li className="flex gap-4">
+            <IconTile name="chart" />
+            <p className="text-sm leading-relaxed text-stone-600">
+              <span className="block text-base font-medium text-stone-900">We’re reading your past reels</span>
+              Your free audit shows what has worked best so far.
+            </p>
+          </li>
+          <li className="flex gap-4">
+            <IconTile name="camera" />
+            <p className="text-sm leading-relaxed text-stone-600">
+              <span className="block text-base font-medium text-stone-900">Add your first video idea</span>
+              We turn it into a short filming plan with a few openings to try.
+            </p>
+          </li>
+        </ol>
+      </SetupShell>
+    )
 
   if (suggestions)
     return (
-      <Shell title="Which groups should we test?">
-        <Steps n={4} />
-        <p className="text-stone-600">
-          These are groups your videos could be for. Pick up to three and your first tests will show which one responds
-          best. You can change them later.
-        </p>
-        {suggestions.map((s) => (
-          <button
-            key={s}
-            onClick={() => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : p.length < 3 ? [...p, s] : p))}
-            aria-pressed={picked.includes(s)}
-            className={`card flex w-full items-center gap-3 text-left ${picked.includes(s) ? 'ring-2 ring-stone-900' : ''}`}
-          >
-            <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-sm ${picked.includes(s) ? 'border-stone-900 bg-stone-900 text-white' : 'border-stone-300'}`}
+      <SetupShell
+        step={4}
+        title="Which groups should we test?"
+        lead="These are groups your videos could be for. Pick up to three and your first tests will show which one responds best."
+        footer={
+          <>
+            <button
+              className="btn w-full"
+              disabled={!picked.length}
+              onClick={() => api('/me/hypotheses', { body: { labels: picked } }).then(() => setFinished(true), (e) => setError(e.message))}
             >
-              {picked.includes(s) ? '✓' : ''}
-            </span>
-            <span>{s}</span>
-          </button>
-        ))}
-        <p className="text-sm text-stone-500">{picked.length} of 3 picked</p>
-        <button
-          className="btn w-full"
-          disabled={!picked.length}
-          onClick={() => api('/me/hypotheses', { body: { labels: picked } }).then(onDone, (e) => setError(e.message))}
-        >
-          Finish
-        </button>
+              Finish
+            </button>
+            <p className="text-center text-sm text-stone-500">{picked.length} of 3 picked · you can change them later</p>
+          </>
+        }
+      >
+        <div className="space-y-2.5">
+          {suggestions.map((s) => (
+            <Choice
+              key={s}
+              on={picked.includes(s)}
+              head={s}
+              onClick={() => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : p.length < 3 ? [...p, s] : p))}
+            />
+          ))}
+        </div>
         <ErrorText error={error} />
-      </Shell>
+      </SetupShell>
     )
 
   return (
-    <Shell title="Who do you make videos for?">
-      <Steps n={3} />
-      <div className="card space-y-4">
-        <div>
-          <label className="label" htmlFor="viewer">
-            Picture one person you’d love to reach. Who are they?
-          </label>
-          <input id="viewer" className="input" placeholder="e.g. mums of toddlers" value={viewer} onChange={(e) => setViewer(e.target.value)} />
-          <Examples items={VIEWER_EXAMPLES} onPick={setViewer} />
-        </div>
-        <div>
-          <label className="label" htmlFor="feeling">
-            What’s on their mind that your videos speak to? <span className="font-normal text-stone-400">(optional)</span>
-          </label>
-          <textarea
-            id="feeling"
-            className="input"
-            rows={3}
-            placeholder="A worry, a wish or a frustration, in your own words"
-            value={feeling}
-            onChange={(e) => setFeeling(e.target.value)}
-          />
-          <Examples items={FEELING_EXAMPLES} onPick={setFeeling} />
-        </div>
-        <p className="text-sm text-stone-500">A rough answer is fine. We use it to suggest groups to test next.</p>
+    <SetupShell
+      step={3}
+      title="Who do you make videos for?"
+      lead="A rough answer is fine. We use it to suggest groups to test next."
+      footer={
         <button
           className="btn w-full"
           disabled={viewer.trim().length < 2 || thinking}
@@ -461,44 +554,87 @@ function Onboarding({ onDone }: { onDone: () => void }) {
         >
           {thinking ? 'Finding groups…' : 'Next'}
         </button>
-        <ErrorText error={error} />
+      }
+    >
+      <div>
+        <label className="label" htmlFor="viewer">
+          Picture one person you’d love to reach. Who are they?
+        </label>
+        <input id="viewer" className="input" placeholder="e.g. mums of toddlers" value={viewer} onChange={(e) => setViewer(e.target.value)} />
+        <Examples items={VIEWER_EXAMPLES} onPick={setViewer} />
       </div>
-    </Shell>
+      <div className="pt-2">
+        <label className="label" htmlFor="feeling">
+          What’s on their mind that your videos speak to? <span className="font-normal text-stone-400">(optional)</span>
+        </label>
+        <textarea
+          id="feeling"
+          className="input"
+          rows={3}
+          placeholder="A worry, a wish or a frustration, in your own words"
+          value={feeling}
+          onChange={(e) => setFeeling(e.target.value)}
+        />
+        <Examples items={FEELING_EXAMPLES} onPick={setFeeling} />
+      </div>
+      <ErrorText error={error} />
+    </SetupShell>
   )
 }
 
 function Connect() {
   const [error, setError] = useState<string | null>(null)
   const notice = useNotice()
+  const checks = [
+    ['Your Instagram is a Creator or Business account', 'Instagram settings → Account type and tools'],
+    ['It’s linked to a Facebook Page', 'Instagram → Edit profile → Page'],
+    ['You know your Facebook login', 'Instagram connects through Facebook'],
+  ]
   return (
-    <Shell title="Connect your Instagram">
-      <Steps n={2} />
+    <SetupShell
+      step={2}
+      title="Connect your Instagram"
+      lead="We read how your past reels did, post your test versions as trial reels, and read their results."
+      footer={
+        <>
+          <button
+            className="btn w-full"
+            onClick={() =>
+              api<{ url: string }>('/auth/meta/login').then(
+                (r) => (window.location.href = r.url),
+                (e) => setError(e.message),
+              )
+            }
+          >
+            Continue with Facebook
+          </button>
+          <p className="text-center text-sm text-stone-500">On the Facebook screen, tick your Page and Instagram account and allow everything.</p>
+        </>
+      }
+    >
       <Notice text={notice} />
-      <div className="card space-y-3">
-        <p>We read how your past reels did, post your test versions as trial reels, and read their results. You approve every post first.</p>
-        <div>
-          <p className="label">Before you tap the button, check:</p>
-          <ul className="space-y-1 text-sm text-stone-600">
-            <li>• Your Instagram is a Creator or Business account (Instagram settings → Account type and tools).</li>
-            <li>• It’s linked to a Facebook Page (Instagram → Edit profile → Page).</li>
-            <li>• You know your Facebook login. Instagram connects through Facebook.</li>
-          </ul>
-        </div>
-        <button
-          className="btn w-full"
-          onClick={() =>
-            api<{ url: string }>('/auth/meta/login').then(
-              (r) => (window.location.href = r.url),
-              (e) => setError(e.message),
-            )
-          }
-        >
-          Continue with Facebook
-        </button>
-        <p className="text-sm text-stone-500">On the Facebook screen, tick your Page and your Instagram account, and allow everything it asks for.</p>
-        <ErrorText error={error} />
+      <div className="card">
+        <p className="label">Before you continue, check:</p>
+        <ul className="mt-3 space-y-3.5">
+          {checks.map(([head, where]) => (
+            <li key={head} className="flex gap-3">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-900">
+                <Icon name="check" className="h-3.5 w-3.5" />
+              </span>
+              <span>
+                <span className="block font-medium leading-snug">{head}</span>
+                <span className="block text-sm text-stone-500">{where}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
-    </Shell>
+      <p className="flex items-center gap-2 text-sm text-stone-600">
+        <Icon name="lock" className="h-4 w-4 shrink-0" />
+        You approve every post first. We never post on our own.
+      </p>
+      <ErrorText error={error} />
+    </SetupShell>
   )
 }
 
@@ -1124,7 +1260,7 @@ function Root() {
     if (!me.display_name) return <Profile onDone={loadMe} />
     // Instagram before the questions: it is the step most likely to need fixing, so find out early.
     if (!me.instagram) return <Connect />
-    if (!me.onboarding?.viewer) return <Onboarding onDone={loadMe} />
+    if (!me.onboarding?.viewer) return <Onboarding name={me.display_name} onDone={loadMe} />
     return (
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
