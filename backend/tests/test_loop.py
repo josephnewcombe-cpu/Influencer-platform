@@ -188,3 +188,76 @@ def test_graph_comments_follow_pages_take_replies_and_drop_the_creators_own():
     assert [r[0] for r in rows] == ["1", "3", "4"]
     assert all(len(r) == 3 for r in rows)  # id, text, time: no username leaves the client
     assert calls[1]["after"] == "p2"
+
+
+# --- growth and the no-filming first test ---
+
+
+def test_followers_are_recorded_and_growth_is_summarised(session, fake_ig, cipher, tmp_path):
+    from datetime import timedelta as td
+
+    from app.models import FollowerDay
+    from app.services import growth
+
+    creator, acct, _ = setup(session, fake_ig, cipher, tmp_path, n=10)
+    fake_ig.accounts[acct.ig_user_id].followers_count = 1640
+    # Space the reels three days apart; the well-shared (even) ones are followed by more new followers.
+    gains = {}
+    for i, m in enumerate(fake_ig.accounts[acct.ig_user_id].media):
+        m.published_at = NOW - td(days=29 - 3 * i)
+        day = m.published_at.date()
+        gains[day] = 8 + i if i % 2 == 0 else 1
+        gains[day + td(days=1)] = 2 if i % 2 == 0 else 0
+    fake_ig.follower_gains = lambda token, ig_user_id, days=30: sorted(gains.items())
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)  # a second run adds no duplicate days
+
+    today = session.scalar(select(FollowerDay).where(FollowerDay.day == NOW.date()))
+    assert today.followers == 1640 and acct.followers_count == 1640
+    assert len(session.scalars(select(FollowerDay)).all()) == 21
+
+    out = growth.summary(session, creator, now=NOW)
+    assert out["followers"] == 1640 and out["gained_7d"] == 19 and out["gained_30d"] == sum(gains.values())
+    assert out["predictor"]["metric"] == "shares_per_reach" and out["predictor"]["matches_current"]
+
+
+def test_rank_correlation():
+    from app.services.growth import rank_correlation
+
+    assert rank_correlation([1, 2, 3, 4], [10, 20, 30, 40]) == 1
+    assert rank_correlation([1, 2, 3, 4], [4, 3, 2, 1]) == -1
+    assert rank_correlation([1, 1, 1], [1, 2, 3]) is None
+
+
+def test_remix_builds_a_test_from_a_past_reel_with_no_filming(session, fake_ig, cipher, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from app.models import Clip, ClipStatus
+    from app.services import remix
+    from tests.conftest import make_clip
+
+    creator, acct, _ = setup(session, fake_ig, cipher, tmp_path, n=6)
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    reel = make_clip(tmp_path / "best.mp4", seconds=4)
+
+    @contextmanager
+    def fetched(source):
+        yield str(reel)
+
+    monkeypatch.setattr(tagging, "local_video", fetched)
+    best = remix.candidates(session, creator)
+    assert len(best) == 3 and best[0]["value"] >= best[-1]["value"]
+
+    post = session.get(Post, __import__("uuid").UUID(best[0]["post_id"]))
+    storage = LocalStorage(str(tmp_path / "store"))
+    token = token_for(session, acct, fake_ig, cipher, NOW)
+    test, variants = remix.start(session, creator, post, fake_ig, token, storage, FakeModelClient())
+
+    assert len(variants) == 5 and len({v.recipe["hook_text"] for v in variants}) == 5
+    clip = session.scalar(select(Clip))
+    assert clip.status is ClipStatus.READY and storage.size(clip.storage_path)
+    assert reel.is_file()  # the download itself is left for its own clean-up
+    assert session.scalar(select(Concept)).idea.startswith("New openings for")
+    # The stored clip renders like any filmed one.
+    out = builder.render_variant(session, variants[0], storage)
+    assert storage.size(out)

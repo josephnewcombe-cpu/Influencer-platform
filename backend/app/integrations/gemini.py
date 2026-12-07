@@ -332,6 +332,35 @@ class GeminiModelClient:
                 )
         return self._result(themes, usage)
 
+    def remix_hooks(self, *, summary, caption, original_hook, goal, hypotheses, notes, n):
+        aim = {
+            "grow": "make someone who has never seen this creator stop, watch and share or follow",
+            "sell": "make the right buyer stop and want to know more",
+            "brand": "hold attention and show the creator can carry a message",
+        }[goal]
+        lines = [
+            "A creator is re-posting one of their own best reels with a new line of on-screen text over the "
+            f"first three seconds, to learn which opening works best. The new line should {aim}.",
+            f"What happens in the reel: {summary!r}.",
+            f"Its caption: {caption[:400]!r}.",
+            f"How it opened before: {original_hook!r}." if original_hook else "It had no clear opening line before.",
+            "Audiences being tested: " + ("; ".join(hypotheses) or "not set yet") + ".",
+        ]
+        if notes:
+            lines.append("What we know about this creator:\n- " + "\n- ".join(notes))
+        lines.append(
+            f"Write {n} hooks, each under 60 characters, each a different type (question, bold claim, named "
+            "concept, story opener, direct address to the viewer). Each must be true to what the reel shows; "
+            "promise nothing the video does not deliver. Do not repeat the original opening. No hashtags or emoji."
+        )
+        out, usage = self._generate([{"text": "\n".join(lines)}], _arr(STR))
+        hooks = []
+        for h in out:
+            h = h.strip().strip('"')
+            if h and h.lower() not in {x.lower() for x in hooks}:
+                hooks.append(h[:80])
+        return self._result(hooks[:n], usage)
+
     def word_verdict(self, *, evidence):
         prompt = (
             "Explain this test verdict to the creator in two or three plain sentences, as a coach would. "

@@ -8,7 +8,7 @@ flagged "VERIFY" are the ones the docs were unclear on.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
 import httpx
@@ -135,7 +135,14 @@ class GraphInstagramClient:
                 # VERIFY: which id Meta's data-deletion callback sends for this login. Callbacks are
                 # matched against both the stored meta_user_id (Facebook user) and the Instagram id.
                 return AccountInfo(ig["id"], ig.get("username", ""), int(ig.get("followers_count", 0)), me.get("id"))
-        raise NoInstagramAccount("No Instagram professional account is linked to a Facebook Page you manage.")
+        n = len(pages.get("data", []))
+        err = NoInstagramAccount(
+            "No Instagram professional account is linked to a Facebook Page you manage."
+            if n
+            else "No Facebook Page was shared with this app."
+        )
+        err.pages = n
+        raise err
 
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []
@@ -177,6 +184,28 @@ class GraphInstagramClient:
             skip_rate=vals.get("reels_skip_rate"),
             raw=data,
         )
+
+    def follower_gains(self, token: str, ig_user_id: str, days: int = 30) -> list[tuple[date, int]]:
+        """New followers per day for about the last month (Meta keeps no more, and returns nothing
+        for accounts under 100 followers). Figures can lag by up to two days."""
+        until = datetime.now(UTC)
+        data = self._call(
+            "GET",
+            f"{ig_user_id}/insights",
+            token,
+            metric="follower_count",
+            period="day",
+            since=int((until - timedelta(days=min(days, 30))).timestamp()),
+            until=int(until.timestamp()),
+        )
+        out: list[tuple[date, int]] = []
+        for series in data.get("data", []):
+            for v in series.get("values", []):
+                if v.get("end_time") and v.get("value") is not None:
+                    # end_time closes the day it counts.
+                    end = datetime.fromisoformat(v["end_time"].replace("+0000", "+00:00"))
+                    out.append(((end - timedelta(hours=1)).date(), int(v["value"])))
+        return out
 
     def comments(
         self, token: str, ig_media_id: str, exclude_username: str | None = None

@@ -23,6 +23,7 @@ PROMPT_VERSIONS = {
     "tag": f"tag-v2-vocab{VOCABULARY_VERSION}",
     "comment_groups": "comments-v2",
     "comment_themes": "themes-v1",
+    "remix_hooks": "remix-v1",
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v2",
 }
@@ -55,6 +56,17 @@ class ModelClient(Protocol):
     def tag_video(self, *, video_path: str, caption: str) -> ModelResult: ...
     def group_comments(self, *, comments: list[str], hypotheses: list[str] = ()) -> ModelResult: ...
     def comment_themes(self, *, comments: list[str], existing_ideas: list[str] = ()) -> ModelResult: ...
+    def remix_hooks(
+        self,
+        *,
+        summary: str,
+        caption: str,
+        original_hook: str,
+        goal: str,
+        hypotheses: list[str],
+        notes: list[str],
+        n: int,
+    ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
 
@@ -211,6 +223,10 @@ class FakeModelClient:
         if wants:
             out.append({"kind": "request", "label": "more of this", "comment_indexes": wants, "idea": ""})
         return self._r(out)
+
+    def remix_hooks(self, *, summary, caption, original_hook, goal, hypotheses, notes, n):
+        kinds = ["Why", "The truth about", "Nobody tells you about", "Stop scrolling:", "My honest take on"]
+        return self._r([f"{kinds[i % len(kinds)]} {summary[:30]}" for i in range(n)])
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())

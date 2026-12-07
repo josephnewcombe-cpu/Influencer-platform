@@ -11,7 +11,7 @@ loop runs end to end on FakeInstagramClient until Meta credentials exist.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 
@@ -110,6 +110,7 @@ class InstagramClient(Protocol):
     def comments(
         self, token: str, ig_media_id: str, exclude_username: str | None = None
     ) -> list[tuple[str, str, datetime]]: ...
+    def follower_gains(self, token: str, ig_user_id: str, days: int = 30) -> list[tuple[date, int]]: ...
     def publishing_quota(self, token: str, ig_user_id: str) -> PublishingQuota: ...
     def create_reel_container(
         self, token: str, ig_user_id: str, *, video_url: str, caption: str, trial: bool

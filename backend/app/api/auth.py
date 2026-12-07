@@ -398,6 +398,7 @@ def meta_callback(
     payload = unsign("oauth", state)
     nonce = request.cookies.get(OAUTH_COOKIE)
     if payload is None or not nonce or not secrets.compare_digest(payload.get("n", ""), nonce):
+        log.warning("Meta login came back without a matching browser cookie or state")
         return _back("connect=expired")
     if error or not code:
         return _back("connect=cancelled")
@@ -416,9 +417,13 @@ def meta_callback(
     except accounts.AccountUnavailable:
         session.rollback()
         return _back("connect=taken")
-    except NoInstagramAccount:
+    except NoInstagramAccount as exc:
         session.rollback()
-        return _back("connect=noaccount")
+        pages = getattr(exc, "pages", None)
+        log.warning("Meta login found no Instagram account (%s Facebook Pages shared)", pages)
+        # No Page at all means none was ticked on Facebook's screen; a Page with no Instagram
+        # account behind it means the two are not linked yet. The fix differs, so say which.
+        return _back("connect=nopage" if pages == 0 else "connect=noaccount")
     except InstagramError:
         session.rollback()
         log.exception("Meta login failed")

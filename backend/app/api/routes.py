@@ -19,6 +19,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.domain import render
 from app.domain.verdict import LEAD_METRIC_FOR_GOAL, boost_candidates, build_baseline
+from app.integrations.crypto import get_cipher
+from app.integrations.instagram import InstagramError, get_instagram_client
 from app.integrations.model_client import get_model_client, logged_call
 from app.integrations.storage import LocalStorage, get_storage
 from app.models import (
@@ -43,7 +45,7 @@ from app.models import (
     Variant,
     Verdict,
 )
-from app.services import accounts, audience, backtest, builder, patterns, publisher, themes, verdicts
+from app.services import accounts, audience, backtest, builder, growth, patterns, publisher, remix, themes, verdicts
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
@@ -343,6 +345,44 @@ def _watched(session: Session, acct_ids) -> int:
     post_ids = select(Post.id).where(Post.ig_account_id.in_(acct_ids)).scalar_subquery()
     rows = session.scalars(select(TagSet.post_id).where(TagSet.post_id.in_(post_ids), TagSet.source == "video"))
     return len(set(rows))
+
+
+@router.get("/me/growth")
+def my_growth(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Followers over time, with tests marked, and what has gone along with new followers."""
+    return growth.summary(session, creator)
+
+
+class RemixIn(BaseModel):
+    post_id: uuid.UUID
+
+
+@router.get("/me/remix")
+def remix_candidates(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """The creator's best past reels, each of which can be tested with new openings, no filming."""
+    return remix.candidates(session, creator)
+
+
+@router.post("/me/remix", status_code=201)
+def start_remix(body: RemixIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    post = session.get(Post, body.post_id)
+    acct = session.get(IgAccount, post.ig_account_id) if post else None
+    if post is None or acct is None or acct.creator_id != creator.id:
+        raise HTTPException(404)
+    ig = get_instagram_client()
+    try:
+        token = accounts.token_for(session, acct, ig, get_cipher())
+        test, variants = remix.start(session, creator, post, ig, token, get_storage(), get_model_client())
+    except (remix.RemixError, builder.BuildError) as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    except InstagramError as exc:
+        session.rollback()
+        raise HTTPException(400, "Instagram didn't answer. Reconnect your account and try again.") from exc
+    session.commit()
+    for v in variants:
+        jobs.defer("render_variant", variant_id=str(v.id))
+    return _test_out(session, test)
 
 
 @router.get("/me/themes")

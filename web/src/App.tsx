@@ -70,7 +70,9 @@ const NOTICES: Record<string, string> = {
   'connect=expired': 'That took too long, so we stopped for safety. Try again.',
   'connect=cancelled': 'Instagram was not connected. You can try again whenever you like.',
   'connect=noaccount':
-    "We couldn't find an Instagram account to connect. It needs to be a Creator or Business account, linked to a Facebook Page you manage. Fix that in the Instagram app, then try again.",
+    "Facebook shared a Page with us, but there's no Instagram account linked to it. In Instagram go to Edit profile, then Page, and link your Facebook Page. Your Instagram also needs to be a Creator or Business account. Then try again.",
+  'connect=nopage':
+    "Facebook didn't share a Page with us. Try again, and on Facebook's screen choose your Page and your Instagram account when it asks which ones to share. If you have no Facebook Page yet, create one and link it in Instagram under Edit profile, then Page.",
   'connect=taken': 'That Instagram account is already connected to a different sign-in.',
   'connect=failed': "Instagram didn't answer properly. Try again in a minute.",
 }
@@ -675,6 +677,120 @@ type Reel = {
 const OBJECTIVE: Record<string, string> = { grow: 'Reach new people', sell: 'Sell', brand: 'Brand fit', community: 'For followers', other: 'Other' }
 const metricWord = (m: string) => (m === 'shares_per_reach' ? 'shares' : m === 'saves_per_reach' ? 'saves' : 'watch-share points')
 
+type Growth = {
+  followers: number | null
+  gained_7d: number | null
+  gained_30d: number | null
+  days: { day: string; followers: number | null; gained: number | null }[]
+  markers: { day: string; kind: 'test' | 'winner'; label: string; test_id: string }[]
+  predictor: { metric: string | null; message: string } | null
+}
+
+// New followers per day as bars, with a dot under each day a test started or a winner was called.
+function GrowthCard({ g }: { g: Growth }) {
+  const days = g.days.filter((d) => d.gained != null).slice(-30)
+  const max = Math.max(1, ...days.map((d) => d.gained ?? 0))
+  const marks = new Map(g.markers.map((m) => [m.day, m]))
+  const W = 300
+  const H = 56
+  const bw = days.length ? W / days.length : W
+  return (
+    <section className="card">
+      <div className="flex items-end justify-between">
+        <div>
+          <p className="text-sm text-stone-500">Followers</p>
+          <p className="text-3xl font-semibold tracking-tight">{g.followers?.toLocaleString() ?? '–'}</p>
+        </div>
+        <div className="text-right text-sm">
+          {g.gained_7d != null && <p className="font-medium text-green-700">+{g.gained_7d} new this week</p>}
+          {g.gained_30d != null && <p className="text-stone-500">+{g.gained_30d} in 30 days</p>}
+        </div>
+      </div>
+      {days.length > 1 ? (
+        <>
+          <svg viewBox={`0 0 ${W} ${H + 10}`} className="mt-3 w-full" role="img" aria-label="New followers per day over the last month">
+            {days.map((d, i) => {
+              const h = Math.max(2, ((d.gained ?? 0) / max) * H)
+              const m = marks.get(d.day)
+              return (
+                <g key={d.day}>
+                  <rect x={i * bw + 1} y={H - h} width={Math.max(1, bw - 2)} height={h} rx={1.5} className={m ? 'fill-amber-500' : 'fill-stone-300'} />
+                  {m && <circle cx={i * bw + bw / 2} cy={H + 6} r={2.5} className={m.kind === 'winner' ? 'fill-green-600' : 'fill-amber-500'} />}
+                </g>
+              )
+            })}
+          </svg>
+          <p className="mt-1 text-xs text-stone-500">
+            New followers each day, last {days.length} days.{g.markers.length > 0 && ' Amber marks a test starting, green a winner.'}
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-sm text-stone-500">
+          We’ve started recording your followers. The daily picture appears here within a day or two (Instagram only shares it for accounts over 100
+          followers).
+        </p>
+      )}
+      {g.predictor && <p className="mt-3 rounded-xl bg-stone-100 p-3 text-sm text-stone-700">{g.predictor.message}</p>}
+    </section>
+  )
+}
+
+type RemixPick = { post_id: string; label: string; value: number; permalink: string | null; published_at: string }
+
+// A first test with nothing to film: fresh openings on a reel that already did well.
+function RemixCard({ picks, first }: { picks: RemixPick[]; first: boolean }) {
+  const nav = useNavigate()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(first)
+  if (!picks.length) return null
+  const start = (id: string) => {
+    setBusy(id)
+    setError(null)
+    api<{ id: string }>('/me/remix', { body: { post_id: id } })
+      .then((t) => nav(`/tests/${t.id}`), (e) => setError(e.message))
+      .finally(() => setBusy(null))
+  }
+  if (!open)
+    return (
+      <button className="btn-ghost w-full" onClick={() => setOpen(true)}>
+        Test new openings on a past reel
+      </button>
+    )
+  return (
+    <section className={`card ${first ? 'ring-2 ring-amber-400' : ''}`}>
+      <h2 className="font-semibold">{first ? 'Start your first test now, no filming' : 'Test new openings on a past reel'}</h2>
+      <p className="mt-1 text-sm text-stone-600">
+        Pick one of your best reels. We write five new opening lines for it and post each as a trial reel, so only people who don’t follow you see
+        them. You approve every version first.
+      </p>
+      <ul className="mt-3 space-y-2">
+        {picks.map((p) => (
+          <li key={p.post_id} className="rounded-xl bg-stone-100 p-3">
+            <p className="font-medium">{p.label}</p>
+            <p className="text-sm text-stone-500">
+              {new Date(p.published_at).toLocaleDateString()} · {(p.value * 1000).toFixed(1)} per 1,000 reached
+              {p.permalink && (
+                <>
+                  {' · '}
+                  <a className="underline" href={p.permalink} target="_blank" rel="noreferrer">
+                    view
+                  </a>
+                </>
+              )}
+            </p>
+            <button className="btn mt-2 w-full" disabled={busy !== null} onClick={() => start(p.post_id)}>
+              {busy === p.post_id ? 'Fetching your reel…' : 'Use this reel'}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={error} />
+      <p className="mt-2 text-xs text-stone-500">Best with a reel that has no big text on screen in its first three seconds.</p>
+    </section>
+  )
+}
+
 function ReelsPage() {
   const { data, error } = useLoad(() => api<{ lead_metric: string; reels: Reel[] }>('/me/content'))
   return (
@@ -739,6 +855,8 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
   const themes = useLoad(() => api<Theme[]>('/me/themes'))
+  const growth = useLoad(() => api<Growth>('/me/growth'))
+  const remix = useLoad(() => api<RemixPick[]>('/me/remix'))
   const [idea, setIdea] = useState('')
   const [reading, setReading] = useState(false)
   const testAudience = (h: Hypothesis) =>
@@ -777,6 +895,10 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           {v.explanation && <p className="mt-1 text-stone-700">{v.explanation}</p>}
         </Link>
       ))}
+
+      {growth.data && <GrowthCard g={growth.data} />}
+
+      {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first />}
 
       <section className="card">
         <h2 className="mb-2 font-semibold">Your free audit</h2>
@@ -937,6 +1059,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             Add concept
           </button>
         </div>
+        {!!concepts.data?.length && remix.data && <RemixCard picks={remix.data} first={false} />}
       </section>
 
       <footer className="space-y-2 pt-8 text-center text-sm text-stone-400">

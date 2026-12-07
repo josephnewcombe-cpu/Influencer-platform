@@ -151,6 +151,12 @@ class FakeInstagramClient:
             skip_rate=r.random() * 0.6,
         )
 
+    def follower_gains(self, token, ig_user_id, days=30):
+        self._acct(token)
+        today = datetime.now(UTC).date()
+        r = random.Random(ig_user_id)
+        return [(today - timedelta(days=d), r.randint(0, 6)) for d in range(days, 0, -1)]
+
     def comments(self, token, ig_media_id, exclude_username=None):
         self._acct(token)
         return self.comment_store.get(ig_media_id, [])

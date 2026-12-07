@@ -26,6 +26,7 @@ from procrastinate import exceptions
 from app.worker.app import app as worker
 from app.worker.app import collect_due, publish_due, refresh_accounts
 
+logging.basicConfig(level=logging.INFO)  # so each job's start, end and result reach the service logs
 log = logging.getLogger(__name__)
 _draining = asyncio.Lock()
 

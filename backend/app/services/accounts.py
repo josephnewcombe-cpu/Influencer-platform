@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
@@ -16,6 +17,7 @@ from app.models import (
     Alert,
     Comment,
     Creator,
+    FollowerDay,
     IgAccount,
     LoginToken,
     MetricSnapshot,
@@ -23,6 +25,8 @@ from app.models import (
     SnapshotAge,
     TagSet,
 )
+
+log = logging.getLogger(__name__)
 
 REFRESH_WINDOW = timedelta(days=7)
 AUDIT_REEL_CAP = 50
@@ -159,6 +163,36 @@ def snapshot_from_insights(post: Post, age: SnapshotAge, ins, now: datetime) -> 
     )
 
 
+def record_followers(
+    session: Session, acct: IgAccount, ig: InstagramClient, token: str, now: datetime | None = None
+) -> None:
+    """Note today's follower total and refresh the daily new-follower counts Instagram reports."""
+    now = now or datetime.now(UTC)
+
+    def row(day) -> FollowerDay:
+        r = session.scalar(select(FollowerDay).where(FollowerDay.ig_account_id == acct.id, FollowerDay.day == day))
+        if r is None:
+            r = FollowerDay(ig_account_id=acct.id, day=day)
+            session.add(r)
+            session.flush()
+        return r
+
+    try:
+        info = ig.account(token)
+        if info.ig_user_id == acct.ig_user_id:
+            acct.followers_count = info.followers_count
+    except Exception:
+        log.warning("could not read the follower total for %s", acct.id)
+    if acct.followers_count is not None:
+        row(now.date()).followers = acct.followers_count
+    try:
+        for day, gained in ig.follower_gains(token, acct.ig_user_id):
+            row(day).gained = gained
+    except Exception as exc:  # under 100 followers, or the insight is not available yet
+        log.info("no daily follower counts for %s: %s", acct.id, exc)
+    session.flush()
+
+
 def ingest_back_catalogue(
     session: Session,
     acct: IgAccount,
@@ -170,6 +204,7 @@ def ingest_back_catalogue(
     """Pull the last reels, their metrics, comments and tags. Returns the number of new posts."""
     now = now or datetime.now(UTC)
     token = token_for(session, acct, ig, cipher, now)
+    record_followers(session, acct, ig, token, now)
     new = 0
     for item in ig.list_reels(token, acct.ig_user_id, limit=AUDIT_REEL_CAP):
         post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))

@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -213,6 +214,22 @@ class IgAccount(Base):
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     creator: Mapped[Creator] = relationship(back_populates="ig_accounts")
+
+
+class FollowerDay(Base):
+    """One day of an account's follower numbers.
+
+    followers is the total we read on that day (only from the day the account connected).
+    gained is Instagram's count of new followers that day, which reaches back about a month."""
+
+    __tablename__ = "follower_day"
+    __table_args__ = (UniqueConstraint("ig_account_id", "day", name="uq_follower_day"),)
+
+    id: Mapped[uuid.UUID] = _uuid()
+    ig_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ig_account.id", ondelete="CASCADE"))
+    day: Mapped[date] = mapped_column(Date)
+    followers: Mapped[int | None] = mapped_column(Integer)
+    gained: Mapped[int | None] = mapped_column(Integer)
 
 
 class AudienceHypothesis(Base):
