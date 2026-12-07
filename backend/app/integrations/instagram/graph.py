@@ -20,6 +20,7 @@ from app.integrations.instagram.client import (
     InsightValues,
     InstagramError,
     MediaItem,
+    NoInstagramAccount,
     PublishingQuota,
     RateLimited,
     TokenExpired,
@@ -32,6 +33,9 @@ SCOPES = [
     "instagram_content_publish",
     "instagram_manage_insights",
     "instagram_manage_comments",
+    # Facebook Login reaches the Instagram account through the Facebook Page it is linked to.
+    "pages_show_list",
+    "pages_read_engagement",
 ]
 
 # VERIFY: exact reel metric names on the current Graph version.
@@ -116,11 +120,19 @@ class GraphInstagramClient:
 
     # --- Reads ---
     def account(self, token: str) -> AccountInfo:
-        # VERIFY: how Unified Login exposes the IG user id for the signed-in account.
-        me = self._call("GET", "me", token, fields="id,username,followers_count")
-        # VERIFY: which id Meta's data-deletion callback sends for this login. Callbacks are matched
-        # against both the stored meta_user_id and the Instagram account id.
-        return AccountInfo(me["id"], me.get("username", ""), int(me.get("followers_count", 0)), me.get("id"))
+        # A Facebook Login token belongs to the Facebook user; the Instagram professional account
+        # hangs off a Page they manage (Meta: "Instagram API with Facebook Login", get started).
+        me = self._call("GET", "me", token, fields="id")
+        pages = self._call(
+            "GET", "me/accounts", token, fields="instagram_business_account{id,username,followers_count}", limit=100
+        )
+        for page in pages.get("data", []):
+            ig = page.get("instagram_business_account")
+            if ig and ig.get("id"):
+                # VERIFY: which id Meta's data-deletion callback sends for this login. Callbacks are
+                # matched against both the stored meta_user_id (Facebook user) and the Instagram id.
+                return AccountInfo(ig["id"], ig.get("username", ""), int(ig.get("followers_count", 0)), me.get("id"))
+        raise NoInstagramAccount("No Instagram professional account is linked to a Facebook Page you manage.")
 
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []

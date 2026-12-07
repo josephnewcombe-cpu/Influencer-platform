@@ -23,6 +23,10 @@ class InstagramError(Exception):
         self.raw = raw or {}
 
 
+class NoInstagramAccount(InstagramError):
+    """The Facebook login worked, but no Page it can see has an Instagram professional account."""
+
+
 class TokenExpired(InstagramError):
     code = "token_expired"
 

@@ -69,6 +69,8 @@ const NOTICES: Record<string, string> = {
   'signin=uninvited': "That Instagram account isn't on the pilot yet. Sign in with the email we invited instead.",
   'connect=expired': 'That took too long, so we stopped for safety. Try again.',
   'connect=cancelled': 'Instagram was not connected. You can try again whenever you like.',
+  'connect=noaccount':
+    "We couldn't find an Instagram account to connect. It needs to be a Creator or Business account, linked to a Facebook Page you manage. Fix that in the Instagram app, then try again.",
   'connect=taken': 'That Instagram account is already connected to a different sign-in.',
   'connect=failed': "Instagram didn't answer properly. Try again in a minute.",
 }

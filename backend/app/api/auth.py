@@ -30,7 +30,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.integrations import mailer
 from app.integrations.crypto import get_cipher
-from app.integrations.instagram import InstagramError, get_instagram_client
+from app.integrations.instagram import InstagramError, NoInstagramAccount, get_instagram_client
 from app.integrations.storage import get_storage
 from app.models import Creator, LoginToken
 from app.services import accounts
@@ -416,6 +416,9 @@ def meta_callback(
     except accounts.AccountUnavailable:
         session.rollback()
         return _back("connect=taken")
+    except NoInstagramAccount:
+        session.rollback()
+        return _back("connect=noaccount")
     except InstagramError:
         session.rollback()
         log.exception("Meta login failed")

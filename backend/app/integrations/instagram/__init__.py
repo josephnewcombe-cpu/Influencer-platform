@@ -5,6 +5,7 @@ from app.integrations.instagram.client import (  # noqa: F401
     InstagramClient,
     InstagramError,
     MediaItem,
+    NoInstagramAccount,
     PublishingQuota,
     RateLimited,
     TokenExpired,
