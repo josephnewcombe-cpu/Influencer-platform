@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
+    # "Sign in with Google". Off unless a client id is set. The redirect URI is
+    # {public_base_url}/auth/google/callback and must be listed on the Google OAuth client.
+    google_client_id: str = ""
+    google_client_secret: str = ""
 
     # Integrations. "fake" runs everything offline; "live" needs Meta / Gemini credentials.
     instagram_mode: str = "fake"

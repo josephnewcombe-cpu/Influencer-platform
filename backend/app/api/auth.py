@@ -1,6 +1,6 @@
 """Sign-in: who is making a request, and the routes that establish it.
 
-A creator signs in by a single-use emailed link or with Instagram (Meta login). Either way the
+A creator signs in by a single-use emailed link, with Google, or with Instagram (Meta login). Either way the
 browser ends up holding a signed, HttpOnly session cookie. Reviewers are creators whose email is
 on the CTP_REVIEWER_EMAILS list. Meta's two required callbacks (data deletion and deauthorise)
 live here too, since they are authenticated by Meta's signature rather than a session.
@@ -17,7 +17,9 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr
@@ -230,6 +232,106 @@ def logout():
     return response
 
 
+# --- Google sign-in ---------------------------------------------------------------------
+
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
+GOOGLE_COOKIE = "ctp_google"
+
+
+def _google_redirect_uri() -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}/auth/google/callback"
+
+
+def google_exchange(code: str) -> dict:
+    """Swap the code for Google's ID token and return its claims. The token comes straight from
+    Google over TLS in answer to our client secret, so, as Google's guide allows, its claims are
+    read without checking the signature; the audience, issuer and expiry are still checked."""
+    s = get_settings()
+    r = httpx.post(
+        GOOGLE_TOKEN_URL,
+        data={
+            "code": code,
+            "client_id": s.google_client_id,
+            "client_secret": s.google_client_secret,
+            "redirect_uri": _google_redirect_uri(),
+            "grant_type": "authorization_code",
+        },
+        timeout=15,
+    )
+    r.raise_for_status()
+    id_token = r.json()["id_token"]
+    claims = json.loads(_unb64(id_token.split(".")[1]))
+    if claims.get("aud") != s.google_client_id or claims.get("iss") not in GOOGLE_ISSUERS:
+        raise ValueError("ID token is not for this app")
+    if claims.get("exp", 0) < time.time():
+        raise ValueError("ID token expired")
+    return claims
+
+
+@router.get("/auth/google/login")
+def google_login(response: Response):
+    """Start Google sign-in. Like Meta login, the state is signed and tied to this browser."""
+    s = get_settings()
+    if not s.google_client_id:
+        raise HTTPException(404, "Google sign-in is not set up.")
+    nonce = secrets.token_urlsafe(16)
+    state = sign("google", {"n": nonce}, OAUTH_TTL_S)
+    response.set_cookie(
+        GOOGLE_COOKIE, nonce, max_age=OAUTH_TTL_S, httponly=True, secure=s.is_prod, samesite="lax", path="/"
+    )
+    q = {
+        "client_id": s.google_client_id,
+        "redirect_uri": _google_redirect_uri(),
+        "response_type": "code",
+        "scope": "openid email",
+        "state": state,
+        "prompt": "select_account",
+    }
+    return {"url": f"{GOOGLE_AUTH_URL}?{urlencode(q)}"}
+
+
+def _google_back(outcome: str) -> RedirectResponse:
+    response = RedirectResponse(f"/?{outcome}")
+    response.delete_cookie(GOOGLE_COOKIE, path="/")
+    return response
+
+
+@router.get("/auth/google/callback")
+def google_callback(
+    request: Request,
+    state: str = "",
+    code: str | None = None,
+    error: str | None = None,
+    session: Session = Depends(get_session),
+):
+    payload = unsign("google", state)
+    nonce = request.cookies.get(GOOGLE_COOKIE)
+    if payload is None or not nonce or not secrets.compare_digest(payload.get("n", ""), nonce):
+        return _google_back("signin=expired")
+    if error or not code:
+        return _google_back("signin=cancelled")
+    try:
+        claims = google_exchange(code)
+    except (httpx.HTTPError, KeyError, ValueError):
+        log.exception("Google sign-in failed")
+        return _google_back("signin=failed")
+    email = str(claims.get("email", "")).lower()
+    if not email or claims.get("email_verified") is not True:
+        return _google_back("signin=failed")
+    creator = session.scalar(select(Creator).where(Creator.email == email))
+    if creator is None:
+        if not may_join(session, email):
+            return _google_back("signin=uninvited_google")
+        creator = Creator(email=email)
+        session.add(creator)
+    session.commit()
+    response = _google_back("signin=ok")
+    start_session(response, creator)
+    return response
+
+
 # --- Instagram (Meta login) -------------------------------------------------------------
 
 
@@ -243,7 +345,12 @@ def instagram_sign_in_available() -> bool:
 @router.get("/auth/options")
 def auth_options():
     """What the sign-in screen should offer."""
-    return {"instagram": instagram_sign_in_available(), "invite_only": get_settings().signup != "open"}
+    s = get_settings()
+    return {
+        "instagram": instagram_sign_in_available(),
+        "google": bool(s.google_client_id),
+        "invite_only": s.signup != "open",
+    }
 
 
 @router.get("/auth/meta/login")

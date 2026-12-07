@@ -31,6 +31,7 @@ CTP_SMTP_USER: "${SMTP_USER:-}"
 CTP_MODEL_MODE: "live"
 CTP_INSTAGRAM_MODE: "${INSTAGRAM_MODE:-fake}"
 CTP_META_APP_ID: "${META_APP_ID:-}"
+CTP_GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
 CTP_META_REDIRECT_URI: "$app_url/auth/meta/callback"
 YAML
 common=(--image "$tag" --region "$REGION" --env-vars-file "$env_file" --set-secrets "$secrets_flag"
@@ -92,4 +93,6 @@ For the Meta developer app, when you get to it:
   Valid OAuth redirect URI:      $app_url/auth/meta/callback
   Data deletion request URL:     $app_url/auth/meta/data-deletion
   Deauthorize callback URL:      $app_url/auth/meta/deauthorize
+For the Google OAuth client (Sign in with Google):
+  Authorised redirect URI:       $app_url/auth/google/callback
 NOTE

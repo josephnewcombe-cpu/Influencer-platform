@@ -248,3 +248,49 @@ def test_smtp_delivery(monkeypatch, settings):
     assert sent["server"] == ("smtp.test", 587) and sent["tls"] and sent["login"] == ("u", "p")
     assert sent["msg"]["To"] == "sam@example.com"
     assert "https://app.example/signin?token=abc" in sent["msg"].get_body(("plain",)).get_content()
+
+
+def _google_start(client, settings):
+    settings.google_client_id = "cid.apps.googleusercontent.com"
+    settings.google_client_secret = "shh"
+    assert client.get("/api/auth/options").json()["google"] is True
+    url = client.get("/api/auth/google/login").json()["url"]
+    assert url.startswith("https://accounts.google.com/") and "redirect_uri=" in url
+    return url.split("state=")[1].split("&")[0]
+
+
+def test_google_sign_in(client, settings, monkeypatch):
+    from urllib.parse import unquote
+
+    settings.signup = "open"
+    state = unquote(_google_start(client, settings))
+    monkeypatch.setattr(auth, "google_exchange", lambda code: {"email": "Gee@Example.com", "email_verified": True})
+    r = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "/?signin=ok"
+    assert client.get("/api/me").json()["email"] == "gee@example.com"
+
+
+def test_google_sign_in_refuses_bad_state_and_uninvited(client, settings, monkeypatch):
+    from urllib.parse import unquote
+
+    settings.signup = "invite"
+    state = unquote(_google_start(client, settings))
+    monkeypatch.setattr(auth, "google_exchange", lambda code: {"email": "who@example.com", "email_verified": True})
+    r = client.get("/auth/google/callback?state=forged.x&code=abc", follow_redirects=False)
+    assert r.headers["location"] == "/?signin=expired"
+    state = unquote(_google_start(client, settings))  # the refusal cleared this browser's cookie
+    r = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert r.headers["location"] == "/?signin=uninvited_google"
+    assert client.get("/api/me").status_code == 401
+
+    monkeypatch.setattr(auth, "google_exchange", lambda code: {"email": "who@example.com", "email_verified": False})
+    settings.signup = "open"
+    state = unquote(_google_start(client, settings))
+    r = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert r.headers["location"] == "/?signin=failed"
+
+
+def test_google_off_without_client_id(client, settings):
+    settings.google_client_id = ""
+    assert client.get("/api/auth/options").json()["google"] is False
+    assert client.get("/api/auth/google/login").status_code == 404

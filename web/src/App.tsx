@@ -62,6 +62,10 @@ const CALL_LABEL: Record<string, string> = { winner: 'Winner', keep_testing: 'Ke
 
 // What the sign-in screen says when a trip to Instagram or an emailed link comes back.
 const NOTICES: Record<string, string> = {
+  'signin=uninvited_google': "That Google account's email isn't on the pilot yet. Use the email we invited.",
+  'signin=expired': 'That took too long, so we stopped for safety. Try again.',
+  'signin=cancelled': 'Sign-in was cancelled. You can try again whenever you like.',
+  'signin=failed': "Google didn't answer properly. Try again in a minute.",
   'signin=uninvited': "That Instagram account isn't on the pilot yet. Sign in with the email we invited instead.",
   'connect=expired': 'That took too long, so we stopped for safety. Try again.',
   'connect=cancelled': 'Instagram was not connected. You can try again whenever you like.',
@@ -88,7 +92,7 @@ function SignIn() {
   const [sent, setSent] = useState<{ dev_link?: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const options = useLoad(() => api<{ instagram: boolean; invite_only: boolean }>('/auth/options'))
+  const options = useLoad(() => api<{ instagram: boolean; google?: boolean; invite_only: boolean }>('/auth/options'))
   const notice = useNotice()
 
   if (sent)
@@ -156,6 +160,19 @@ function SignIn() {
         </p>
         <ErrorText error={error} />
       </form>
+      {options.data?.google && (
+        <button
+          className="btn-ghost w-full"
+          onClick={() =>
+            api<{ url: string }>('/auth/google/login').then(
+              (r) => (window.location.href = r.url),
+              (e) => setError(e.message),
+            )
+          }
+        >
+          Continue with Google
+        </button>
+      )}
       {options.data?.instagram && (
         <button
           className="btn-ghost w-full"

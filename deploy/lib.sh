@@ -33,6 +33,7 @@ SECRETS=(
   CTP_GEMINI_API_KEY=ctp-gemini-key
   CTP_SMTP_PASSWORD=ctp-smtp-password
   CTP_META_APP_SECRET=ctp-meta-app-secret
+  CTP_GOOGLE_CLIENT_SECRET=ctp-google-client-secret
 )
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }

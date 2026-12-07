@@ -58,6 +58,8 @@ secret_exists ctp-session-secret || openssl rand -hex 32 | tr -d '\n' | put_secr
 secret_exists ctp-gemini-key || ask_secret ctp-gemini-key "Gemini API key"
 secret_exists ctp-smtp-password || ask_secret ctp-smtp-password "SMTP password for sign-in emails"
 secret_exists ctp-meta-app-secret || ask_secret ctp-meta-app-secret "Meta app secret (Enter to skip until the app exists)"
+secret_exists ctp-google-client-secret ||
+  ask_secret ctp-google-client-secret "Google OAuth client secret (Enter to skip; Google sign-in stays off without GOOGLE_CLIENT_ID)"
 
 say "Permissions"
 for sa in "$WEB_SA" "$WORKER_SA"; do

@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
     app.include_router(routes.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
     # Meta sends the browser (and its own callbacks) here, so these live outside /api too.
+    app.add_api_route("/auth/google/callback", auth.google_callback)
     app.add_api_route("/auth/meta/callback", auth.meta_callback)
     app.add_api_route("/auth/meta/fake-dialog", auth.fake_dialog)
     app.add_api_route("/auth/meta/data-deletion", auth.meta_data_deletion, methods=["POST"])
