@@ -55,8 +55,31 @@ def _reels(session: Session, creator: Creator) -> list[dict]:
         hook = (tags.get("hook_text") or "").strip() or (post.caption or "").strip().split("\n")[0]
         if not hook:
             continue
-        out.append({"post": post, "views": snap.views, "hook": hook, "tags": tags})
+        out.append(
+            {
+                "post": post,
+                "views": snap.views,
+                "shares": snap.shares or 0,
+                "saves": snap.saves or 0,
+                "hook": hook,
+                "tags": tags,
+            }
+        )
     return out
+
+
+def _proof(r: dict) -> dict:
+    """A reel as shown under an idea: enough to recognise it, judge it and open it."""
+    post = r["post"]
+    return {
+        "line": _short(r["hook"], 80),
+        "views": r["views"],
+        "shares": r["shares"],
+        "saves": r["saves"],
+        "trial": bool(post.is_trial),
+        "published_at": post.published_at.isoformat(),
+        "permalink": post.permalink,
+    }
 
 
 def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], list[str]]:
@@ -90,6 +113,8 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
                 ),
                 "detail": f"topic of the stronger one: {hi['tags'].get('topic') or 'unknown'}",
                 "permalink": hi["post"].permalink,
+                "reels": [_proof(hi), _proof(lo)],
+                "comments": [],
             }
         )
 
@@ -99,7 +124,8 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
         if r["views"] < STRONG * usual or key in seen or len(seen) >= 6:
             continue
         seen.add(key)
-        runs = sum(_plain(x["hook"]) == key for x in reels)
+        same = [x for x in ranked if _plain(x["hook"]) == key]
+        runs = len(same)
         ran = f" You have run this opening {runs} times." if runs > 1 else ""
         out.append(
             {
@@ -112,9 +138,12 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
                     f"{k}={r['tags'][k]}" for k in ("topic", "audience_cue", "feeling", "format") if r["tags"].get(k)
                 ),
                 "permalink": r["post"].permalink,
+                "reels": [_proof(x) for x in same[:4]],
+                "comments": [],
             }
         )
 
+    by_id = {str(r["post"].id): r for r in reels}
     for t in session.scalars(
         select(CommentTheme).where(CommentTheme.creator_id == creator.id).order_by(CommentTheme.comment_count.desc())
     ).all()[:5]:
@@ -127,6 +156,9 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
                 "line": f"{lead}: {t.label.rstrip('.')} ({t.comment_count} comments).",
                 "detail": f"a reel that answers it: {t.idea}" if t.idea else "",
                 "permalink": None,
+                # Where the comments were left, and a few of them word for word (never with names).
+                "reels": [_proof(by_id[str(i)]) for i in (t.post_ids or []) if str(i) in by_id][:4],
+                "comments": [_short(c, 220) for c in (t.examples or [])][:3],
             }
         )
 
@@ -134,7 +166,14 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
     found += [p["finding"] for p in patterns.find(session, creator)]
     for line in found[:4]:
         out.append(
-            {"kind": "pattern", "line": line, "detail": "past reels, not a side by side test", "permalink": None}
+            {
+                "kind": "pattern",
+                "line": line,
+                "detail": "past reels, not a side by side test",
+                "permalink": None,
+                "reels": [],
+                "comments": [],
+            }
         )
 
     weak = [_short(r["hook"]) for r in ranked[-5:] if r["views"] < usual / STRONG]
@@ -184,6 +223,8 @@ def suggest(session: Session, creator: Creator, model: ModelClient, now: datetim
                 "kind": e["kind"],
                 "why": e["line"],
                 "permalink": e["permalink"],
+                "reels": e["reels"],
+                "comments": e["comments"],
             }
         )
     if not ideas:

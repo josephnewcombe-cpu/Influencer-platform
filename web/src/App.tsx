@@ -765,7 +765,8 @@ function TrialsCard({ t }: { t: Exclude<Trials, { trials: 0 }> }) {
   )
 }
 
-type NextIdea = { idea: string; first_line: string; format: 'clip_with_text' | 'talking_to_camera' | 'voiceover' | null; kind: 'winner' | 'same_clip' | 'comments' | 'pattern'; why: string; permalink: string | null }
+type NextIdea = { idea: string; first_line: string; format: 'clip_with_text' | 'talking_to_camera' | 'voiceover' | null; kind: 'winner' | 'same_clip' | 'comments' | 'pattern'; why: string; permalink: string | null; reels?: ProofReel[]; comments?: string[] }
+type ProofReel = { line: string; views: number; shares: number; saves: number; trial: boolean; published_at: string; permalink: string | null }
 type NextReels = { ideas: NextIdea[]; learned: string[]; seen_at?: string }
 
 const SHOOT: Record<string, string> = { clip_with_text: 'Short clip with text on screen', talking_to_camera: 'Talking to camera', voiceover: 'Clip with your voice over it' }
@@ -795,15 +796,43 @@ function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) 
             </p>
             <span className="finding-meta">
               {idea.format ? `${SHOOT[idea.format]} · ` : ''}Why: {idea.why}
-              {idea.permalink && (
-                <>
-                  {' '}
-                  <a className="underline" href={idea.permalink} target="_blank" rel="noreferrer">
-                    Open
-                  </a>
-                </>
-              )}
             </span>
+            {((idea.reels?.length ?? 0) > 0 || (idea.comments?.length ?? 0) > 0) && (
+              <details className="evidence">
+                <summary>See the evidence</summary>
+                {(idea.comments?.length ?? 0) > 0 && (
+                  <>
+                    <span className="finding-meta">What people wrote</span>
+                    {idea.comments!.map((c) => (
+                      <p key={c} className="evidence-quote">
+                        “{c}”
+                      </p>
+                    ))}
+                  </>
+                )}
+                {(idea.reels?.length ?? 0) > 0 && (
+                  <>
+                    <span className="finding-meta">{idea.kind === 'comments' ? 'On these reels' : idea.kind === 'same_clip' ? 'Same clip, different words' : 'The reels behind this'}</span>
+                    {idea.reels!.map((r) => (
+                      <p key={r.permalink ?? r.line + r.views} className="evidence-reel">
+                        “{r.line}”
+                        <span className="finding-meta">
+                          {r.views.toLocaleString()} views · {r.shares} shares · {r.saves} saves · {r.trial ? 'trial' : 'main reel'} · {new Date(r.published_at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}
+                          {r.permalink && (
+                            <>
+                              {' · '}
+                              <a className="underline" href={r.permalink} target="_blank" rel="noreferrer">
+                                Open on Instagram
+                              </a>
+                            </>
+                          )}
+                        </span>
+                      </p>
+                    ))}
+                  </>
+                )}
+              </details>
+            )}
             <button className="btn-pill-sm" style={{ marginTop: 10 }} disabled={busy !== null} onClick={() => pick(i, idea)}>
               {busy === i ? 'Setting up…' : 'Test this idea'}
             </button>

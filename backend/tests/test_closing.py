@@ -460,16 +460,29 @@ def test_next_reels_rest_on_evidence_and_never_repeat_an_opening(session, fake_i
         session.flush()
         session.add(MetricSnapshot(post_id=post.id, age=SnapshotAge.D7, taken_at=when, views=v, shares=1, saves=1))
         session.add(TagSet(post_id=post.id, vocabulary_version=2, tags={"hook_text": hook, "topic": "sleep"}))
-    session.add(CommentTheme(creator_id=creator.id, kind="question", label="How to get diagnosed", comment_count=3))
+    session.add(
+        CommentTheme(
+            creator_id=creator.id,
+            kind="question",
+            label="How to get diagnosed",
+            comment_count=3,
+            post_ids=[str(post.id)],
+            examples=["How do I get diagnosed?"],
+        )  # fmt: skip
+    )
     session.flush()
 
     evidence, _, used = nextup.gather(session, creator)
     kinds = [e["kind"] for e in evidence]
     assert kinds[0] == "same_clip" and "90,000" in evidence[0]["line"] and "900 with" in evidence[0]["line"]
     assert "winner" in kinds and "comments" in kinds and "I thought I was bad at coping" in used
+    assert [r["views"] for r in evidence[0]["reels"]] == [90000, 900]  # both versions of the clip, to compare
+    asked = next(e for e in evidence if e["kind"] == "comments")
+    assert asked["comments"] == ["How do I get diagnosed?"] and asked["reels"][0]["line"] == "Sleep tip 6"
 
     out = nextup.suggest(session, creator, MODEL)
     assert len(out["ideas"]) == 3 and all(i["why"] for i in out["ideas"])
+    assert all(i["reels"] or i["comments"] for i in out["ideas"])
     assert out["learned"] == [evidence[0]["line"]] and creator.next_reels == out
 
     class Lazy:

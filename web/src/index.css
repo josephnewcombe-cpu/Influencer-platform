@@ -1913,3 +1913,12 @@ button.wait-item, a.wait-item { cursor: pointer; }
     animation: none;
   }
 }
+
+/* The reels and comments an idea rests on, folded away until asked for. */
+.evidence { margin-top: 10px; }
+.evidence summary { font-size: 14px; line-height: 18px; color: var(--ink); text-decoration: underline; cursor: pointer; list-style: none; }
+.evidence summary::-webkit-details-marker { display: none; }
+.evidence[open] summary { margin-bottom: 10px; }
+.evidence > .finding-meta { display: block; margin-top: 10px; }
+.evidence-quote, .evidence-reel { margin: 6px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--bg-page, #f5f3f7); font-size: 15px; line-height: 20px; color: var(--ink); }
+.evidence-reel .finding-meta { display: block; margin-top: 4px; }
