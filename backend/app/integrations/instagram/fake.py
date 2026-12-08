@@ -157,6 +157,22 @@ class FakeInstagramClient:
         r = random.Random(ig_user_id)
         return [(today - timedelta(days=d), r.randint(0, 6)) for d in range(days, 0, -1)]
 
+    def audience(self, token, ig_user_id):
+        self._acct(token)
+        return {
+            "followers": {
+                "age": [["25-34", 610], ["18-24", 380], ["35-44", 290], ["45-54", 110], ["13-17", 40], ["55-64", 30]],
+                "gender": [["F", 930], ["M", 470], ["U", 60]],
+                "city": [["London, England", 210], ["Manchester, England", 96], ["Bristol, England", 71]],
+                "country": [["GB", 980], ["US", 190], ["IE", 85], ["AU", 60]],
+            },
+            "engaged": {
+                "age": [["18-24", 140], ["25-34", 120], ["35-44", 45], ["45-54", 12]],
+                "gender": [["F", 230], ["M", 80], ["U", 7]],
+                "country": [["GB", 190], ["US", 70], ["IE", 22]],
+            },
+        }
+
     def comments(self, token, ig_media_id, exclude_username=None):
         self._acct(token)
         return self.comment_store.get(ig_media_id, [])

@@ -213,6 +213,8 @@ class IgAccount(Base):
     trial_eligible: Mapped[TrialEligibility] = mapped_column(_enum(TrialEligibility), default=TrialEligibility.UNKNOWN)
     connected_at: Mapped[datetime] = _created()
     disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Group-level counts from Instagram (age, gender, city, country). No individual is identifiable.
+    audience: Mapped[dict] = mapped_column(JSONType, default=dict, server_default="{}")
 
     creator: Mapped[Creator] = relationship(back_populates="ig_accounts")
 

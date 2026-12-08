@@ -2310,6 +2310,119 @@ type Numbers = {
   works: { opening: Group[]; format: Group[] }
   tests: { run: number; winners: number; lift: number | null }
   trial: { reels: number; reach: number }
+  community: null | { said: { kind: string; label: string; comments: number }[]; read_on: string | null; followers: Crowd | null; engaged: Crowd | null }
+}
+type Share = { label: string; share: number }
+type Crowd = { age: Share[]; gender: Share[]; city: Share[]; country: Share[] }
+
+const GENDER: Record<string, string> = { F: 'Women', M: 'Men', U: 'Not stated' }
+const placeName = (code: string) => {
+  try {
+    return new Intl.DisplayNames([], { type: 'region' }).of(code) ?? code
+  } catch {
+    return code
+  }
+}
+
+// Who follows, who actually engages, and what they say. Instagram gives groups only, never people.
+function CommunityCard({ c }: { c: NonNullable<Numbers['community']> }) {
+  const who = c.followers
+  const eng = c.engaged
+  const p = (x: number) => `${Math.round(x * 100)}%`
+  const top = (rows: Share[] | undefined) => (rows?.length ? [...rows].sort((a, b) => b.share - a.share)[0] : null)
+  const g = top(who?.gender.filter((r) => r.label !== 'U'))
+  const a = top(who?.age)
+  const ea = top(eng?.age)
+  const headline = who
+    ? [g && g.share > 0.55 ? `Mostly ${GENDER[g.label].toLowerCase()}` : 'A mix of women and men', a && `most often aged ${a.label}`].filter(Boolean).join(', ')
+    : 'What your viewers are saying'
+  const followerShare = (label: string) => who?.age.find((r) => r.label === label)?.share
+  const rows = (items: Share[], name: (l: string) => string, other?: Share[]) => {
+    const most = Math.max(...items.map((i) => i.share)) || 1
+    return (
+      <div className="compare-list">
+        {items.map((i) => {
+          const e = other?.find((o) => o.label === i.label)
+          return (
+            <div key={i.label} className="bar-row">
+              <div className="bar-row-head">
+                <div className="bar-row-left">
+                  <span className="bar-row-name">{name(i.label)}</span>
+                  {e && <span className="bar-row-count">· {p(e.share)} of those engaging</span>}
+                </div>
+                <span className="bar-row-val">{p(i.share)}</span>
+              </div>
+              <div className="bar-track">
+                <div className={`bar-fill ${i.share === most ? 'is-top' : ''}`} style={{ width: `${Math.max(3, (i.share / most) * 100)}%` }} />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+  return (
+    <section className="card" aria-label="Your community">
+      <div className="card-header-row">
+        <span className="card-label">Your community</span>
+        <span className="tag tag-idea">Who’s watching</span>
+      </div>
+      <h2 className="card-title">{headline}</h2>
+      {who && (
+        <>
+          <p className="card-sub">Your followers, as Instagram reports them. Groups only, never individual people.</p>
+          {ea && a && ea.label !== a.label && followerShare(ea.label) != null && (
+            <p className="card-sub">
+              The people who engage most are aged {ea.label}: {p(ea.share)} of those engaging in the last 30 days, against {p(followerShare(ea.label)!)} of your followers.
+            </p>
+          )}
+          {who.age.length > 0 && (
+            <>
+              <span className="group-sublabel is-first" style={{ marginTop: 16 }}>
+                By age
+              </span>
+              {rows(who.age, (l) => l, eng?.age)}
+            </>
+          )}
+          {who.gender.length > 0 && (
+            <>
+              <div className="divider" />
+              <span className="group-sublabel">Women and men</span>
+              {rows(who.gender, (l) => GENDER[l] ?? l, eng?.gender)}
+            </>
+          )}
+          {(who.country.length > 0 || who.city.length > 0) && (
+            <>
+              <div className="divider" />
+              <span className="group-sublabel">Where they are</span>
+              {rows(who.country.length ? who.country : who.city, who.country.length ? placeName : (l) => l)}
+              {who.country.length > 0 && who.city.length > 0 && <p className="empty-note">Top cities: {who.city.map((c) => `${c.label.split(',')[0]} (${p(c.share)})`).join(', ')}.</p>}
+            </>
+          )}
+        </>
+      )}
+      {c.said.length > 0 && (
+        <>
+          {who && <div className="divider" />}
+          <span className={`group-sublabel ${who ? '' : 'is-first'}`}>What they say in your comments</span>
+          <div className="compare-list">
+            {c.said.map((t) => (
+              <div key={t.label} className="bar-row">
+                <div className="bar-row-head">
+                  <div className="bar-row-left">
+                    <span className="bar-row-name">{t.label}</span>
+                  </div>
+                  <span className="bar-row-count">
+                    {THEME_KIND[t.kind] ?? 'They say'} · {t.comments} {t.comments === 1 ? 'comment' : 'comments'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  )
 }
 
 const LEAD_NAME: Record<string, string> = { shares_per_reach: 'Shares per 1,000 reached', saves_per_reach: 'Saves per 1,000 reached', watch_share: 'Average share of each reel watched' }
@@ -2580,6 +2693,8 @@ function NumbersPage({ me }: { me: Me }) {
               </section>
             )}
 
+            {n.community && <CommunityCard c={n.community} />}
+
             <section className="card" aria-label="Tests">
               <div className="card-header-row">
                 <span className="card-label">Tests</span>
@@ -2733,7 +2848,7 @@ function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
 }
 
 const PRIVACY: [string, string[]][] = [
-  ['What we read from Instagram', ['Your reels and how each one did: reach, shares, saves and watch time.', 'The comments on your reels, to spot what your viewers ask for.', 'Your follower count, day by day.']],
+  ['What we read from Instagram', ['Your reels and how each one did: reach, shares, saves and watch time.', 'The comments on your reels, to spot what your viewers ask for.', 'Your follower count, day by day.', 'Group counts of who follows and engages with you: age, gender, city and country. Never individual people.']],
   ['What we post', ['Only versions you have looked at and approved, at the times shown on screen.', 'Test versions go out as trial reels, which Instagram shows to people who don’t follow you.', 'A winner is posted to your followers only when you tap the button.']],
   ['What we keep', ['Your name, email address and the answers you gave when you set up.', 'The clips you upload and the versions we cut from them.', 'The results of your tests and what they taught us about your account.']],
   ['How we work it out', ['An AI model reads your captions, comments and videos to describe them and to suggest ideas.', 'The results themselves are counted from Instagram’s own numbers.']],

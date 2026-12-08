@@ -190,6 +190,11 @@ def record_followers(
             row(day).gained = gained
     except Exception as exc:  # under 100 followers, or the insight is not available yet
         log.info("no daily follower counts for %s: %s", acct.id, exc)
+    try:
+        if found := ig.audience(token, acct.ig_user_id):
+            acct.audience = {**found, "read_on": now.date().isoformat()}
+    except Exception as exc:
+        log.info("no audience breakdown for %s: %s", acct.id, exc)
     session.flush()
 
 

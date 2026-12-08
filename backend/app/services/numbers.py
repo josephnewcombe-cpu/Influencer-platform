@@ -25,7 +25,7 @@ from app.models import (
     Verdict,
     VerdictCall,
 )
-from app.services import moments, publisher
+from app.services import moments, publisher, themes
 from app.services.verdicts import _snapshot
 
 PERIODS = (7, 30, 90)
@@ -79,6 +79,38 @@ def _groups(session: Session, rows: list[dict], tag: str) -> list[dict]:
     return sorted(out, key=lambda g: -g["value"])[:4]
 
 
+def _shares(rows: list | None, keep: int, everyone: int = 0) -> list[dict]:
+    # Instagram lists only the biggest groups, so cities are a share of everyone it could place.
+    total = max(everyone, sum(v for _, v in rows or []))
+    return [{"label": k, "share": v / total} for k, v in (rows or [])[:keep]] if total else []
+
+
+def _community(session: Session, creator: Creator, accts: list[IgAccount]) -> dict | None:
+    """Who follows, who actually engages, and what they say. Group counts only, as Instagram gives them."""
+    acct = next((a for a in accts if a.audience), None)
+    said = [
+        {"kind": t.kind, "label": t.label, "comments": t.comment_count}
+        for t in sorted(themes.current(session, creator.id), key=lambda t: -t.comment_count)[:4]
+    ]
+    if acct is None and not said:
+        return None
+    out: dict = {"said": said, "read_on": None, "followers": None, "engaged": None}
+    if acct is not None:
+        out["read_on"] = acct.audience.get("read_on")
+        for who in ("followers", "engaged"):
+            got = acct.audience.get(who) or {}
+            ages = sorted(got.get("age") or [], key=lambda r: r[0])
+            everyone = sum(v for _, v in got.get("gender") or [])
+            if got:
+                out[who] = {
+                    "age": _shares(ages, 7, everyone),
+                    "gender": _shares(got.get("gender"), 3),
+                    "city": _shares(got.get("city"), 3, everyone),
+                    "country": _shares(got.get("country"), 3, everyone),
+                }
+    return out
+
+
 def _first_line(caption: str | None) -> str | None:
     line = (caption or "").strip().split("\n")[0].strip()
     return (line[:80] + "…" if len(line) > 80 else line) or None
@@ -107,9 +139,8 @@ def summary(session: Session, creator: Creator, days: int = 30, now: datetime | 
         )
     )
     gained = [d.gained for d in fdays if d.gained is not None]
-    followers = next(
-        (a.followers_count for a in accts if a.followers_count is not None and not a.disconnected_at), None
-    )
+    live = [a for a in accts if not a.disconnected_at]
+    followers = next((a.followers_count for a in live if a.followers_count is not None), None)
     target = creator.follower_goal or next((m for m in moments.MILESTONES if m > (followers or 0)), None)
 
     # Tests
@@ -174,4 +205,5 @@ def summary(session: Session, creator: Creator, days: int = 30, now: datetime | 
         "works": {"opening": _groups(session, rows, "hook_type"), "format": _groups(session, rows, "format")},
         "tests": {"run": run, "winners": winners, "lift": statistics.mean(lifts) if lifts else None},
         "trial": {"reels": len(trial), "reach": sum(r["reach"] for r in trial)},
+        "community": _community(session, creator, live),
     }

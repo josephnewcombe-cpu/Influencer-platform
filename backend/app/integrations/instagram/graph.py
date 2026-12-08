@@ -208,6 +208,37 @@ class GraphInstagramClient:
                     out.append(((end - timedelta(hours=1)).date(), int(v["value"])))
         return out
 
+    def audience(self, token: str, ig_user_id: str) -> dict:
+        """Who follows the account and who engaged with it in the last 30 days, by age, gender,
+        city and country. Meta returns counts for groups only, the top 45 of each, and nothing
+        under 100 followers (or 100 engagements). Anything it will not give is left out."""
+        out: dict[str, dict[str, list]] = {}
+        for name, metric in (("followers", "follower_demographics"), ("engaged", "engaged_audience_demographics")):
+            for by in ("age", "gender", "city", "country"):
+                try:
+                    data = self._call(
+                        "GET",
+                        f"{ig_user_id}/insights",
+                        token,
+                        metric=metric,
+                        period="lifetime",
+                        metric_type="total_value",
+                        timeframe="this_month",
+                        breakdown=by,
+                    )
+                except InstagramError:
+                    continue
+                rows: list[list] = []
+                for series in data.get("data", []):
+                    for b in (series.get("total_value") or {}).get("breakdowns", []):
+                        for r in b.get("results", []):
+                            values = r.get("dimension_values") or []
+                            if values and r.get("value"):
+                                rows.append([str(values[-1]), int(r["value"])])
+                if rows:
+                    out.setdefault(name, {})[by] = sorted(rows, key=lambda x: -x[1])
+        return out
+
     def comments(
         self, token: str, ig_media_id: str, exclude_username: str | None = None
     ) -> list[tuple[str, str, datetime]]:

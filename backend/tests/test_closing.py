@@ -144,3 +144,13 @@ def test_numbers_add_up_for_the_period(session, fake_ig, cipher, tmp_path):
     assert out["best"][0]["value"] == max(r["value"] for r in out["reels"])
     assert "test" in {m["kind"] for m in out["followers"]["markers"]}
     assert numbers.summary(session, creator, days=5, now=later)["days"] == 30  # only the offered periods
+
+    # Who follows and who engages comes from Instagram as group counts, read when the account is ingested.
+    from app.models import IgAccount
+    from app.services import accounts
+
+    acct = session.scalar(select(IgAccount).where(IgAccount.creator_id == creator.id))
+    accounts.record_followers(session, acct, fake_ig, accounts.token_for(session, acct, fake_ig, cipher, later), later)
+    who = numbers.summary(session, creator, days=7, now=later)["community"]
+    assert who["followers"]["gender"][0]["label"] == "F" and 0.6 < who["followers"]["gender"][0]["share"] < 0.7
+    assert [a["label"] for a in who["followers"]["age"]][:2] == ["13-17", "18-24"] and who["engaged"]["city"] == []
