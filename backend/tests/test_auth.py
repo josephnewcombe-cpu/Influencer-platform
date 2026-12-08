@@ -67,6 +67,23 @@ def test_email_link_signs_in_once(client, session):
 
     assert client.patch("/api/me", json={"display_name": "Sam", "goal": "sell"}).json()["goal"] == "sell"
 
+    # Sign-up asks once whether they are 18 or over, and the answer sticks.
+    assert client.get("/api/me").json()["adult_confirmed"] is False
+    client.patch("/api/me", json={"adult": True})
+    client.patch("/api/me", json={"adult": False})
+    assert client.get("/api/me").json()["adult_confirmed"] is True
+
+
+def test_http_client_never_logs_request_addresses():
+    """Instagram calls carry the access token (and token exchanges the Meta app secret) in the
+    address, which the HTTP client logs at INFO. The worker logs at INFO, so those lines must be off."""
+    import logging
+
+    import app  # noqa: F401  (sets the levels)
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("httpcore").isEnabledFor(logging.INFO)
+
 
 def test_expired_and_tampered(client, session):
     token = client.post("/api/auth/email/start", json={"email": "a@example.com"}).json()["dev_link"].split("=")[1]

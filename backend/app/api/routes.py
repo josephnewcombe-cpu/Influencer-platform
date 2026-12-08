@@ -115,6 +115,7 @@ class ProfileIn(BaseModel):
     goal: Goal | None = None
     follower_goal: int | None = Field(default=None, ge=0, le=100_000_000)  # 0 clears it
     voice: str | None = Field(default=None, max_length=400)  # how they describe the way they write
+    adult: bool | None = None  # "I am 18 or over"; once confirmed it stays confirmed
 
 
 class OptionsIn(BaseModel):
@@ -207,6 +208,7 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
     return {
         **_row(creator, "id", "email", "display_name", "goal", "mode", "onboarding", "follower_goal"),
         "reviewer": is_reviewer(creator),
+        "adult_confirmed": creator.adult_confirmed_at is not None,
         "instagram": None
         if acct is None
         else {
@@ -235,6 +237,8 @@ def update_me(body: ProfileIn, creator: Creator = Depends(current_creator), sess
         creator.follower_goal = body.follower_goal or None
     if body.voice is not None:
         creator.onboarding = {**(creator.onboarding or {}), "voice": body.voice.strip()}
+    if body.adult and creator.adult_confirmed_at is None:
+        creator.adult_confirmed_at = datetime.now(UTC)
     session.commit()
     return _row(creator, "id", "display_name", "goal", "follower_goal")
 

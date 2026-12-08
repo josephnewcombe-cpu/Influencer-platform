@@ -88,6 +88,7 @@ export type Me = {
   id: string
   email: string | null
   reviewer: boolean
+  adult_confirmed: boolean
   display_name: string | null
   goal: 'grow' | 'sell' | 'brand'
   mode: 'explore' | 'stretch'
