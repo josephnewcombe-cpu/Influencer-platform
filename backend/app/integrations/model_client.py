@@ -27,6 +27,7 @@ PROMPT_VERSIONS = {
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v2",
     "more_options": "options-v1",
+    "creative_audit": "creative-v1",
 }
 
 
@@ -72,6 +73,7 @@ class ModelClient(Protocol):
         self, *, kind: str, concept: str, current: str, voice: dict, nudge: str | None, n: int
     ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
+    def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
 
 
@@ -238,6 +240,21 @@ class FakeModelClient:
             starts = ["What if", "The truth about", "Nobody tells you:", "Stop scrolling.", "I was wrong about"]
             return self._r([f"{starts[i % len(starts)]} {concept[:34]}{tone}" for i in range(n)])
         return self._r([f"{concept}, take {i + 1}{tone}. Save this for later." for i in range(n)])
+
+    def creative_audit(self, *, reels, viewer, goal):
+        topics = [r.get("topic") or "" for r in reels]
+        odd = [i for i, t in enumerate(topics) if t != topics[0]]
+        issues = []
+        if len(odd) >= 2:
+            issues.append(
+                {
+                    "area": "message",
+                    "finding": f"{len(odd)} of your reels are about something other than {topics[0]}.",
+                    "reel_indexes": odd,
+                    "fix": f"Make your next three reels about {topics[0]}.",
+                }
+            )
+        return self._r({"about": f"Reels about {topics[0]}", "steady": ["You post to camera"], "issues": issues})
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())

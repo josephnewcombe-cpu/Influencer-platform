@@ -55,6 +55,7 @@ from app.services import (
     audience,
     backtest,
     builder,
+    creative,
     growth,
     moments,
     numbers,
@@ -385,6 +386,22 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
         "patterns": patterns.find(session, creator)[:5],
         "reels_watched": _watched(session, acct_ids),
     }
+
+
+@router.get("/me/creative")
+def my_creative(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """How the page comes across as a whole: what is steady, what pulls in different directions."""
+    if creator.creative_audit:
+        return {"status": "ready", **creator.creative_audit}
+    described = len(creative.reels_for(session, creator))
+    return {"status": "waiting", "reels": described, "needed": creative.MIN_REELS}
+
+
+@router.post("/me/creative", status_code=202)
+def redo_creative(creator: Creator = Depends(current_creator)):
+    """Read the page again, for instance after a run of new reels."""
+    jobs.defer("creative_audit", creator_id=str(creator.id))
+    return {"queued": True}
 
 
 def _watched(session: Session, acct_ids) -> int:

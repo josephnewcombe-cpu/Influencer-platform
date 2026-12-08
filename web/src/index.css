@@ -1851,3 +1851,14 @@ button.wait-item, a.wait-item { cursor: pointer; }
 .similar-note.is-same strong {
   color: var(--accent-count);
 }
+
+/* The one thing to try, under a creative-audit finding */
+.creative-fix {
+  font-size: 15px;
+  line-height: 21px;
+  color: var(--ink);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--tag-learn-bg);
+  margin: 6px 0;
+}

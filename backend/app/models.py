@@ -177,6 +177,8 @@ class Creator(Base):
     mode: Mapped[Mode] = mapped_column(_enum(Mode), default=Mode.EXPLORE)
     onboarding: Mapped[dict] = mapped_column(JSONType, default=dict)
     follower_goal: Mapped[int | None] = mapped_column(Integer)
+    # The latest creative read of their recent reels (app.services.creative).
+    creative_audit: Mapped[dict | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = _created()
 
     ig_accounts: Mapped[list[IgAccount]] = relationship(back_populates="creator")

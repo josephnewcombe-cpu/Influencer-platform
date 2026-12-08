@@ -332,6 +332,54 @@ class GeminiModelClient:
                 )
         return self._result(themes, usage)
 
+    def creative_audit(self, *, reels, viewer, goal):
+        lines = []
+        for i, r in enumerate(reels):
+            seen = "watched" if r.get("watched") else "caption only, visuals unknown"
+            notes = "; ".join(f"{k}={r[k]}" for k in r if k not in ("caption", "watched") and r[k] not in (None, ""))
+            lines.append(f"{i} ({seen}): {notes}\n   caption: {r.get('caption', '')!r}")
+        prompt = (
+            "You are giving a small Instagram creator an honest creative review of their recent reels, numbered "
+            "below with notes on each. Judge the page as a stranger landing on it would: is it clear what this "
+            "page is about and who it is for, and do the reels pull the same way?\n"
+            "about: one plain sentence, under twenty words, saying what the page comes across as being about and "
+            "for whom. If it is unclear, say that it is unclear and why.\n"
+            "steady: up to three short things the reels already do consistently and should keep.\n"
+            "issues: up to four real inconsistencies, most costly first, each in one area: message (the subject "
+            "or promise changes from reel to reel), viewer (different reels speak to different people), tone "
+            "(the voice or mood of the writing changes), look (opening shots, format or on-screen text style "
+            "vary; judge this only from reels marked watched), aim (reels chase different goals such as "
+            "selling, growing and chatting to followers without a pattern), ending (what viewers are asked to "
+            "do keeps changing or is missing). reel_indexes lists the reels that show the problem. finding says "
+            "what is inconsistent in one or two plain sentences, naming the competing things. fix is one concrete "
+            "thing to do in the next few reels, under twenty-five words.\n"
+            "Rules: variety inside one clear subject is healthy and is not an issue. Report an issue only when "
+            "at least two reels show it. Report nothing you cannot point to; an empty issues list is a fine "
+            "answer. Never comment on the creator's appearance, body, voice quality or background. Write to the "
+            "creator as 'you', in plain words, with no marketing terms such as 'brand', 'niche', 'positioning' "
+            "or 'pillar'.\n"
+            f"What they want most right now: {goal}. Who they say they make reels for: {viewer or 'not said'}.\n\n"
+            "Reels, newest first:\n" + "\n".join(lines)
+        )
+        schema = _obj(
+            {
+                "about": STR,
+                "steady": _arr(STR),
+                "issues": _arr(
+                    _obj(
+                        {
+                            "area": {"type": "STRING", "enum": ["message", "viewer", "tone", "look", "aim", "ending"]},
+                            "finding": STR,
+                            "reel_indexes": _arr(INT),
+                            "fix": STR,
+                        }
+                    )
+                ),
+            }
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
+        return self._result(out or {}, usage)
+
     def more_options(self, *, kind, concept, current, voice, nudge, n):
         what = (
             "lines of on-screen text for the first three seconds of the reel, each under 60 characters"
@@ -347,10 +395,7 @@ class GeminiModelClient:
         if voice.get("note"):
             lines.append(f"How they describe their own voice: {voice['note']!r}. Follow this above all.")
         if voice.get("chosen"):
-            lines.append(
-                "Wording they approved before (a strong guide):\n- "
-                + "\n- ".join(voice["chosen"])
-            )
+            lines.append("Wording they approved before (a strong guide):\n- " + "\n- ".join(voice["chosen"]))
         if voice.get("captions"):
             lines.append("Their past captions:\n- " + "\n- ".join(c[:300] for c in voice["captions"]))
         if voice.get("viewer"):

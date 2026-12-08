@@ -275,3 +275,49 @@ def test_the_same_footage_is_recognised_after_a_re_export_and_a_repeat_is_flagge
     other_fp = video_fingerprint(str(other), 6)
     found = similar.find(session, creator.id, "y", 6.0, other_fp and fp, planned_id=b.id, now=now)
     assert found[0]["scheduled"] is True and found[0]["level"] == "same"
+
+
+def test_the_creative_audit_keeps_only_points_backed_by_several_reels(session, fake_ig, cipher, tmp_path):
+    from app.integrations.model_client import ModelResult
+    from app.models import IgAccount, TagSet
+    from app.services import creative
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    acct = session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)).first()
+    topics = ["meal prep"] * 5 + ["travel", "crypto", "meal prep"]
+    for i, topic in enumerate(topics):
+        post = Post(
+            ig_account_id=acct.id, ig_media_id=f"own{i}", caption=f"Reel {i} about {topic}",
+            published_at=when - timedelta(days=i + 1), is_trial=False,
+        )  # fmt: skip
+        session.add(post)
+        session.flush()
+        tags = {"topic": topic, "format": "talking_to_camera" if i % 2 else "voiceover", "objective": "grow"}
+        session.add(TagSet(post_id=post.id, vocabulary_version=2, tags=tags, source="caption"))
+    session.flush()
+
+    out = creative.review(session, creator, MODEL)
+    assert out["reels_read"] == 8 and out["about"] == "Reels about meal prep"
+    assert [(i["area"], i["reels"]) for i in out["issues"]] == [("message", 2)]
+    assert out["issues"][0]["examples"][0]["caption"].endswith("travel")
+    assert {m["what"]: m["share"] for m in out["mix"]} == {"format": 0.5}
+    assert creator.creative_audit == out
+
+    class Loose:
+        provider, model = "fake", "fake-1"
+
+        def creative_audit(self, **_):
+            # The first rests on reels nobody watched, the second on a single reel.
+            issues = [
+                {
+                    "area": "look",
+                    "finding": "Openings vary.",
+                    "reel_indexes": [0, 1, 2],
+                    "fix": "Pick one.",
+                },  # unwatched
+                {"area": "tone", "finding": "One reel is angry.", "reel_indexes": [3], "fix": "Soften it."},
+                {"area": "viewer", "finding": "Two speak to parents.", "reel_indexes": [1, 4], "fix": "Choose one."},
+            ]
+            return ModelResult({"about": "x", "steady": [], "issues": issues}, "fake", "fake-1", 0.0)
+
+    assert [i["area"] for i in creative.review(session, creator, Loose())["issues"]] == ["viewer"]

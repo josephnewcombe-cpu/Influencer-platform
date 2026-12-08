@@ -143,7 +143,7 @@ def refresh_accounts(timestamp: int) -> int:
 @app.task(queue="analyse")
 def tag_account(account_id: str) -> int:
     """Have the model watch each reel that has no video tags yet. One reel per transaction."""
-    from app.models import IgAccount, Post
+    from app.models import Creator, IgAccount, Post
     from app.services import tagging
     from app.services.accounts import token_for
 
@@ -153,6 +153,8 @@ def tag_account(account_id: str) -> int:
         if acct is None or acct.disconnected_at is not None:
             return 0
         sources = tagging.sources_for_account(s, acct, ig, token_for(s, acct, ig, cipher), storage)
+        creator = s.get(Creator, acct.creator_id)
+        creator_id, unread = str(acct.creator_id), creator.creative_audit is None
     done = 0
     for post_id, source in list(sources.items())[:TAG_BATCH]:
         try:
@@ -163,7 +165,22 @@ def tag_account(account_id: str) -> int:
             log.exception("could not tag post %s", post_id)
     if len(sources) > TAG_BATCH and done:
         tag_account.defer(account_id=account_id)  # media links expire, so start the next batch afresh
+    elif done or unread:
+        creative_audit.defer(creator_id=creator_id)  # every reel is described, so read the page as a whole
     return done
+
+
+@app.task(queue="analyse")
+def creative_audit(creator_id: str) -> int:
+    """Read the creator's recent reels together: does the page hang together?"""
+    from app.models import Creator
+    from app.services import creative
+
+    _, _, model, _ = _deps()
+    with unit_of_work() as s:
+        creator = s.get(Creator, uuid.UUID(creator_id))
+        out = creative.review(s, creator, model) if creator else None
+    return len(out["issues"]) if out else 0
 
 
 @app.task(queue="analyse")

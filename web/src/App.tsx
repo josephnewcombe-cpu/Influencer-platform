@@ -654,6 +654,84 @@ type Audit =
       reels_watched: number
     }
 
+type Creative =
+  | { status: 'waiting'; reels: number; needed: number }
+  | {
+      status: 'ready'
+      about: string
+      steady: string[]
+      issues: { area: string; finding: string; fix: string; reels: number; examples: { caption: string; permalink: string | null }[] }[]
+      reels_read: number
+      reels_watched: number
+    }
+const CREATIVE_AREA: Record<string, string> = { message: 'What you talk about', viewer: 'Who you talk to', tone: 'How you sound', look: 'How it looks', aim: 'What each reel is for', ending: 'What you ask for' }
+
+// The creative read of the page as a whole: what a stranger would make of it.
+function CreativeCard({ c }: { c: Creative }) {
+  if (c.status === 'waiting')
+    return c.reels > 0 ? (
+      <section className="jcard" aria-label="How your page comes across">
+        <span className="card-label">How your page comes across</span>
+        <p className="card-sub">We’re still going through your reels. This fills in once we’ve been through at least {c.needed}.</p>
+      </section>
+    ) : null
+  return (
+    <section className="jcard" aria-label="How your page comes across">
+      <span className="card-label">How your page comes across</span>
+      <LearnTag />
+      {c.about && (
+        <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+          {c.about}
+        </p>
+      )}
+      <div className="finding-list">
+        {c.issues.map((i) => (
+          <div key={i.area + i.finding} className="finding-item">
+            <span className="finding-meta">
+              {CREATIVE_AREA[i.area] ?? 'Worth a look'} · {i.reels} of {c.reels_read} reels
+            </span>
+            <p className="finding-text">{i.finding}</p>
+            <p className="creative-fix">Try this: {i.fix}</p>
+            <span className="finding-meta">
+              For example{' '}
+              {i.examples.map((e, n) => (
+                <span key={n}>
+                  {n > 0 && ', '}
+                  {e.permalink ? (
+                    <a className="underline" href={e.permalink} target="_blank" rel="noreferrer">
+                      “{e.caption || 'this reel'}”
+                    </a>
+                  ) : (
+                    `“${e.caption || 'a reel'}”`
+                  )}
+                </span>
+              ))}
+            </span>
+          </div>
+        ))}
+        {c.issues.length === 0 && (
+          <div className="finding-item">
+            <p className="finding-text">Your reels pull the same way. Nothing here needs fixing.</p>
+          </div>
+        )}
+        {c.steady.length > 0 && (
+          <div className="finding-item">
+            <span className="finding-meta">Already steady, keep doing it</span>
+            {c.steady.map((s) => (
+              <p key={s} className="finding-text">
+                {s}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="card-sub">
+        A read of your last {c.reels_read} reels{c.reels_watched > 0 ? `, ${c.reels_watched} of them watched` : ', from their captions'}. It’s an opinion to weigh, not a test result.
+      </p>
+    </section>
+  )
+}
+
 type Theme = { id: string; kind: string; label: string; comment_count: number; reels: number; examples: string[]; idea: string | null }
 const THEME_KIND: Record<string, string> = { question: 'They ask', request: 'They want', objection: 'They doubt', topic: 'They talk about' }
 
@@ -1241,6 +1319,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
+  const creative = useLoad(() => api<Creative>('/me/creative'))
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const wins = useLoad(() => api<Win[]>('/me/wins'))
@@ -1424,6 +1503,8 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </>
         )}
       </section>
+
+      {creative.data && <CreativeCard c={creative.data} />}
 
       {lead && (
         <section className="jcard" aria-label="What your comments say">
