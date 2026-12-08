@@ -9,8 +9,8 @@ from app.integrations.instagram import InsightValues, MediaItem
 from app.integrations.instagram.graph import GraphInstagramClient
 from app.integrations.model_client import FakeModelClient
 from app.integrations.storage import LocalStorage
-from app.models import BriefFormat, CommentTheme, Concept, Creator, Post, TagSet
-from app.services import accounts, builder, patterns, tagging, themes
+from app.models import BriefFormat, CommentTheme, Concept, Creator, ModelCall, Post, TagSet
+from app.services import accounts, audience, builder, patterns, tagging, themes
 from app.services.accounts import token_for
 
 NOW = datetime(2026, 12, 7, 19, 0, tzinfo=UTC)
@@ -261,3 +261,37 @@ def test_remix_builds_a_test_from_a_past_reel_with_no_filming(session, fake_ig, 
     # The stored clip renders like any filmed one.
     out = builder.render_variant(session, variants[0], storage)
     assert storage.size(out)
+
+
+def test_background_comment_reads_skip_the_model_until_new_comments_arrive(session, fake_ig, cipher, tmp_path):
+    creator, acct, _ = setup(session, fake_ig, cipher, tmp_path, n=4)
+    at = NOW - timedelta(days=2)
+    fake_ig.comment_store["r0"] = [("c1", "How many days a week do you run?", at), ("c2", "more of this please", at)]
+    fake_ig.comment_store["r1"] = [("c3", "What shoes are those please?", at), ("c4", "more of these please", at)]
+    fake_ig.comment_store["r2"] = [("c5", "Do you stretch before or after?", at)]
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    model = FakeModelClient()
+
+    def calls(purpose):
+        return len(session.scalars(select(ModelCall).where(ModelCall.purpose == purpose)).all())
+
+    audience.detect_audiences(session, creator, model, now=NOW, only_if_changed=True)
+    themes.detect_themes(session, creator, model, now=NOW, only_if_changed=True)
+    assert (calls("comment_groups"), calls("comment_themes")) == (1, 1)
+
+    # Nothing new: the model is not asked again, and the themes already found stay.
+    assert audience.detect_audiences(session, creator, model, now=NOW, only_if_changed=True) == []
+    assert themes.detect_themes(session, creator, model, now=NOW, only_if_changed=True) == []
+    assert (calls("comment_groups"), calls("comment_themes")) == (1, 1)
+    assert len(session.scalars(select(CommentTheme)).all()) == 2
+
+    # Asked for directly (the creator pressed refresh), it always runs.
+    themes.detect_themes(session, creator, model, now=NOW)
+    assert calls("comment_themes") == 2
+
+    # A new comment arrives: both are read again.
+    fake_ig.comment_store["r3"] = [("c6", "Where do you run in winter?", at)]
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    audience.detect_audiences(session, creator, model, now=NOW, only_if_changed=True)
+    themes.detect_themes(session, creator, model, now=NOW, only_if_changed=True)
+    assert (calls("comment_groups"), calls("comment_themes")) == (2, 3)

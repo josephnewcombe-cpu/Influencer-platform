@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.integrations.model_client import ModelClient, logged_call
+from app.integrations.model_client import ModelClient, input_fingerprint, logged_call, same_as_last_call
 from app.models import Comment, CommentTheme, Concept, Creator, IgAccount, Post
 from app.services.audience import LOOKBACK, MAX_COMMENTS, MAX_PER_POST
 
@@ -48,18 +48,27 @@ def recent_comments(session: Session, creator: Creator, now: datetime) -> tuple[
 
 
 def detect_themes(
-    session: Session, creator: Creator, model: ModelClient, now: datetime | None = None
+    session: Session,
+    creator: Creator,
+    model: ModelClient,
+    now: datetime | None = None,
+    only_if_changed: bool = False,
 ) -> list[CommentTheme]:
+    """Replace the creator's themes from their recent comments. With only_if_changed, nothing is
+    done (and the current themes stay) when the comments and ideas are the same as last time."""
     now = now or datetime.now(UTC)
     texts, owner = recent_comments(session, creator, now)
     if len(texts) < MIN_TOTAL:
         return []
     ideas = [c.idea for c in session.scalars(select(Concept).where(Concept.creator_id == creator.id))]
+    fingerprint = input_fingerprint("comment_themes", texts, owner, ideas[-20:])
+    if only_if_changed and same_as_last_call(session, creator.id, "comment_themes", fingerprint):
+        return []
     found, _ = logged_call(
         session,
         model,
         "comment_themes",
-        {"creator_id": str(creator.id), "n_comments": len(texts)},
+        {"creator_id": str(creator.id), "n_comments": len(texts), "fingerprint": fingerprint},
         "comment_themes",
         creator_id=creator.id,
         comments=texts,

@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.integrations.model_client import ModelClient, logged_call
+from app.integrations.model_client import ModelClient, input_fingerprint, logged_call, same_as_last_call
 from app.models import (
     AudienceHypothesis,
     Comment,
@@ -50,9 +50,16 @@ def rescore(h: AudienceHypothesis) -> None:
 
 
 def detect_audiences(
-    session: Session, creator: Creator, model: ModelClient, now: datetime | None = None
+    session: Session,
+    creator: Creator,
+    model: ModelClient,
+    now: datetime | None = None,
+    only_if_changed: bool = False,
 ) -> list[AudienceHypothesis]:
-    """Returns the hypotheses that gained comment evidence in this run."""
+    """Returns the hypotheses that gained comment evidence in this run.
+
+    With only_if_changed, the model is not asked again when the comments and hypotheses are
+    the same as last time: the answer would be the same, and background runs happen often."""
     now = now or datetime.now(UTC)
     acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == creator.id)))
     posts = list(
@@ -77,22 +84,25 @@ def detect_audiences(
     if len(set(owner)) < MIN_POSTS:
         return []
 
-    hyps = list(
-        session.scalars(
-            select(AudienceHypothesis)
-            .where(AudienceHypothesis.creator_id == creator.id, AudienceHypothesis.status != HypothesisStatus.DROPPED)
-            .order_by(AudienceHypothesis.created_at)
-        )
-    )
-    groups, _ = logged_call(
+    hyps = _open_hypotheses(session, creator)
+    labels = [h.label for h in hyps]
+    fingerprint = input_fingerprint("comment_groups", texts, owner, labels)
+    if only_if_changed and same_as_last_call(session, creator.id, "comment_groups", fingerprint):
+        return []
+    groups, call = logged_call(
         session,
         model,
         "comment_groups",
-        {"creator_id": str(creator.id), "n_comments": len(texts), "n_posts": len(set(owner))},
+        {
+            "creator_id": str(creator.id),
+            "n_comments": len(texts),
+            "n_posts": len(set(owner)),
+            "fingerprint": fingerprint,
+        },
         "group_comments",
         creator_id=creator.id,
         comments=texts,
-        hypotheses=[h.label for h in hyps],
+        hypotheses=labels,
     )
 
     # Comment evidence is recomputed from scratch each run, so clear what the last run found.
@@ -131,4 +141,19 @@ def detect_audiences(
     for h in touched.values():
         rescore(h)
     session.flush()
+    # This run can add or drop hypotheses. Record the input the next run will see if nothing
+    # else changes, so a new audience found here does not trigger a second identical read.
+    after = [h.label for h in _open_hypotheses(session, creator)]
+    call.input_refs = {**call.input_refs, "fingerprint": input_fingerprint("comment_groups", texts, owner, after)}
+    session.flush()
     return list(touched.values())
+
+
+def _open_hypotheses(session: Session, creator: Creator) -> list[AudienceHypothesis]:
+    return list(
+        session.scalars(
+            select(AudienceHypothesis)
+            .where(AudienceHypothesis.creator_id == creator.id, AudienceHypothesis.status != HypothesisStatus.DROPPED)
+            .order_by(AudienceHypothesis.created_at)
+        )
+    )
