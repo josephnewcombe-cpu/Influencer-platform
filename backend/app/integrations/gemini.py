@@ -380,6 +380,46 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
         return self._result(out or {}, usage)
 
+    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
+        lines = [
+            f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
+            for i, e in enumerate(evidence)
+        ]
+        prompt = (
+            f"A small Instagram creator wants to know what to film next. Suggest {n} reels, each resting on one "
+            "numbered piece of evidence from their own account below. Kinds of evidence: winner (an opening line "
+            "that travelled far), same_clip (the same footage did very differently with different words), "
+            "comments (what viewers keep saying or asking), pattern (a trait strong reels share).\n"
+            "For each reel give: idea, one plain sentence saying what the reel is about, under twenty words; "
+            "first_line, the words on screen in the first three seconds, under ninety characters, written in the "
+            "creator's own voice as heard in their winning lines; format, how to shoot it; based_on, the number "
+            "of the one piece of evidence it rests on.\n"
+            "Rules: each reel must be a new angle, not a repeat. Never reuse or lightly reword an opening line "
+            "quoted in the evidence; take what made it work (the feeling, the honesty, who it speaks to) into a "
+            "different moment or question. Spread the reels across different kinds of evidence where the evidence "
+            "allows, and use a comments item for at least one when there is one. Use each piece of evidence once "
+            "at most. Do not invent facts about the creator's life; stay inside what the evidence shows they "
+            "talk about. No numbers, no hashtags, no marketing words such as 'brand', 'niche' or 'content'. "
+            "Nothing about the creator's appearance.\n"
+            f"What they want most right now: {goal}. Who they make reels for: {viewer or 'not said'}. "
+            f"How the page comes across: {page or 'not known'}.\n"
+            + ("Openings that fell flat, to steer away from this style: " + " | ".join(avoid) + "\n" if avoid else "")
+            + "\nEvidence:\n"
+            + "\n".join(lines)
+        )
+        schema = _arr(
+            _obj(
+                {
+                    "idea": STR,
+                    "first_line": STR,
+                    "format": {"type": "STRING", "enum": ["clip_with_text", "talking_to_camera", "voiceover"]},
+                    "based_on": INT,
+                }
+            )
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
+        return self._result(out or [], usage)
+
     def more_options(self, *, kind, concept, current, voice, nudge, n):
         what = (
             "lines of on-screen text for the first three seconds of the reel, each under 60 characters"

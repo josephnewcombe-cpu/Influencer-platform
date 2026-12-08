@@ -446,6 +446,19 @@ def redo_creative(creator: Creator = Depends(current_creator)):
     return {"queued": True}
 
 
+@router.get("/me/next")
+def my_next(creator: Creator = Depends(current_creator)):
+    """A few reels to make next, each with the evidence it rests on."""
+    return creator.next_reels or {"ideas": [], "learned": []}
+
+
+@router.post("/me/next", status_code=202)
+def redo_next(creator: Creator = Depends(current_creator)):
+    """Fresh ideas, for instance once these have been used."""
+    jobs.defer("next_reels", creator_id=str(creator.id))
+    return {"queued": True}
+
+
 def _watched(session: Session, acct_ids) -> int:
     """How many reels the model has watched, as opposed to read the caption of."""
     post_ids = select(Post.id).where(Post.ig_account_id.in_(acct_ids)).scalar_subquery()

@@ -208,7 +208,21 @@ def creative_audit(creator_id: str) -> int:
             out = creative.review(s, creator, model) if creator else None
     finally:
         _setup_done(creator_id)
+    next_reels.defer(creator_id=creator_id)
     return len(out["issues"]) if out else 0
+
+
+@app.task(queue="analyse")
+def next_reels(creator_id: str) -> int:
+    """Turn what the reels, trials and comments show into a few ideas to make next."""
+    from app.models import Creator
+    from app.services import nextup
+
+    _, _, model, _ = _deps()
+    with unit_of_work() as s:
+        creator = s.get(Creator, uuid.UUID(creator_id))
+        out = nextup.suggest(s, creator, model) if creator else None
+    return len(out["ideas"]) if out else 0
 
 
 def _setup_done(creator_id: str) -> None:

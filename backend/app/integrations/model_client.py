@@ -29,6 +29,7 @@ PROMPT_VERSIONS = {
     "audience_expand": "audience-v2",
     "more_options": "options-v1",
     "creative_audit": "creative-v1",
+    "next_reels": "next-v1",
 }
 
 
@@ -75,6 +76,17 @@ class ModelClient(Protocol):
     ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
+    def next_reels(
+        self,
+        *,
+        evidence: list[dict],
+        avoid: list[str],
+        viewer: str,
+        page: str,
+        goal: str,
+        n: int,
+        already: list[str] = (),
+    ) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
 
 
@@ -279,6 +291,19 @@ class FakeModelClient:
                 }
             )
         return self._r({"about": f"Reels about {topics[0]}", "steady": ["You post to camera"], "issues": issues})
+
+    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
+        return self._r(
+            [
+                {
+                    "idea": f"A reel built on: {e['line'][:60]}",
+                    "first_line": f"New opening {i + 1} for {viewer or 'you'}",
+                    "format": "clip_with_text",
+                    "based_on": i,
+                }
+                for i, e in enumerate(evidence[:n])
+            ]
+        )
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())

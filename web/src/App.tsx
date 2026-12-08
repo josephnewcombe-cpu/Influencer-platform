@@ -765,6 +765,71 @@ function TrialsCard({ t }: { t: Exclude<Trials, { trials: 0 }> }) {
   )
 }
 
+type NextIdea = { idea: string; first_line: string; format: 'clip_with_text' | 'talking_to_camera' | 'voiceover' | null; kind: 'winner' | 'same_clip' | 'comments' | 'pattern'; why: string; permalink: string | null }
+type NextReels = { ideas: NextIdea[]; learned: string[]; seen_at?: string }
+
+const SHOOT: Record<string, string> = { clip_with_text: 'Short clip with text on screen', talking_to_camera: 'Talking to camera', voiceover: 'Clip with your voice over it' }
+const FROM: Record<NextIdea['kind'], string> = { winner: 'From a reel that travelled', same_clip: 'From the same clip, two results', comments: 'From your comments', pattern: 'From your trials' }
+
+// What to film next. Each idea shows the thing in her own account that it rests on.
+function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) => Promise<unknown>; onMore: () => void }) {
+  const [busy, setBusy] = useState<number | 'more' | null>(null)
+  const pick = (i: number, idea: NextIdea) => {
+    setBusy(i)
+    onPick(`${idea.idea} Open with: “${idea.first_line}”`).catch(() => setBusy(null))
+  }
+  return (
+    <section className="jcard" aria-label="Your next reels">
+      <span className="card-label">Your next {n.ideas.length === 1 ? 'reel' : `${n.ideas.length} reels`}</span>
+      <span className="tag tag-idea">Idea</span>
+      <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+        Worked out from your reels, your trials and what people say back to you.
+      </p>
+      <div className="finding-list">
+        {n.ideas.map((idea, i) => (
+          <div key={idea.first_line} className="finding-item">
+            <span className="finding-meta">{FROM[idea.kind]}</span>
+            <p className="finding-text">{idea.idea}</p>
+            <p className="finding-text" style={{ fontWeight: 500 }}>
+              Open with: “{idea.first_line}”
+            </p>
+            <span className="finding-meta">
+              {idea.format ? `${SHOOT[idea.format]} · ` : ''}Why: {idea.why}
+              {idea.permalink && (
+                <>
+                  {' '}
+                  <a className="underline" href={idea.permalink} target="_blank" rel="noreferrer">
+                    Open
+                  </a>
+                </>
+              )}
+            </span>
+            <button className="btn-pill-sm" style={{ marginTop: 10 }} disabled={busy !== null} onClick={() => pick(i, idea)}>
+              {busy === i ? 'Setting up…' : 'Test this idea'}
+            </button>
+          </div>
+        ))}
+      </div>
+      {n.learned.map((l) => (
+        <p key={l} className="card-sub">
+          {l}
+        </p>
+      ))}
+      <button
+        className="btn-pill-sm"
+        style={{ marginTop: 12 }}
+        disabled={busy !== null}
+        onClick={() => {
+          setBusy('more')
+          onMore()
+        }}
+      >
+        {busy === 'more' ? 'Thinking. Check back in a minute.' : 'Give me three more'}
+      </button>
+    </section>
+  )
+}
+
 type Setup =
   | { status: 'none' }
   | { status: 'working' | 'slow' | 'failed' | 'ready'; steps: { key: string; label: string; detail: string | null; state: 'done' | 'now' | 'todo' }[]; usual_minutes: [number, number]; minutes_so_far: number }
@@ -1468,6 +1533,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const creative = useLoad(() => api<Creative>('/me/creative'))
   const setup = useLoad(() => api<Setup>('/me/setup'))
   const trials = useLoad(() => api<Trials>('/me/trials'))
+  const next = useLoad(() => api<NextReels>('/me/next'))
   const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
   useEffect(() => {
     if (!setupBusy) return
@@ -1528,6 +1594,14 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
+      {next.data && next.data.ideas.length > 0 && (
+        <NextCard
+          key={next.data.seen_at}
+          n={next.data}
+          onPick={addIdea}
+          onMore={() => api('/me/next', { method: 'POST' }).then(() => setTimeout(next.reload, 45000))}
+        />
+      )}
       {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (

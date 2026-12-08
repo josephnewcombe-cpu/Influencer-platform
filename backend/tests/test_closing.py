@@ -436,3 +436,51 @@ def test_trial_history_says_which_trials_travelled_and_which_are_still_unshared(
     top = out["patterns"][0]
     assert (top["label"], top["name"], top["outcome"], top["trials"]) == ("question", "hook", "works", 3)
     assert trials.summary(session, Creator(id=creator.id, email="x")) is not None
+
+
+def test_next_reels_rest_on_evidence_and_never_repeat_an_opening(session, fake_ig, cipher, tmp_path):
+    from datetime import UTC, datetime
+
+    from app.integrations.model_client import ModelResult
+    from app.models import CommentTheme, IgAccount, MetricSnapshot, SnapshotAge, TagSet
+    from app.services import nextup
+
+    creator, *_ = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    acct = session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)).first()
+    when = datetime(2026, 11, 1, tzinfo=UTC)
+    hooks = ["I thought I was bad at coping"] + [f"Sleep tip {i}" for i in range(7)]
+    views = [90000, 900, 1000, 1100, 1200, 1300, 1400, 1500]
+    for i, (hook, v) in enumerate(zip(hooks, views, strict=True)):
+        # The first two share a clip (same length) but not the words on it.
+        post = Post(
+            ig_account_id=acct.id, ig_media_id=f"nx{i}", caption=hook, duration_s=7.43 if i < 2 else 10.0 + i,
+            published_at=when - timedelta(days=i), is_trial=True,
+        )  # fmt: skip
+        session.add(post)
+        session.flush()
+        session.add(MetricSnapshot(post_id=post.id, age=SnapshotAge.D7, taken_at=when, views=v, shares=1, saves=1))
+        session.add(TagSet(post_id=post.id, vocabulary_version=2, tags={"hook_text": hook, "topic": "sleep"}))
+    session.add(CommentTheme(creator_id=creator.id, kind="question", label="How to get diagnosed", comment_count=3))
+    session.flush()
+
+    evidence, _, used = nextup.gather(session, creator)
+    kinds = [e["kind"] for e in evidence]
+    assert kinds[0] == "same_clip" and "90,000" in evidence[0]["line"] and "900 with" in evidence[0]["line"]
+    assert "winner" in kinds and "comments" in kinds and "I thought I was bad at coping" in used
+
+    out = nextup.suggest(session, creator, MODEL)
+    assert len(out["ideas"]) == 3 and all(i["why"] for i in out["ideas"])
+    assert out["learned"] == [evidence[0]["line"]] and creator.next_reels == out
+
+    class Lazy:
+        provider, model = "fake", "fake-1"
+
+        def next_reels(self, **_):
+            ideas = [
+                {"idea": "Repeat the hit", "first_line": "I thought I was bad at coping!", "based_on": 1},
+                {"idea": "No evidence", "first_line": "Something new", "based_on": 99},
+                {"idea": "Answer the question", "first_line": "Here is how I got diagnosed", "based_on": 0},
+            ]
+            return ModelResult(ideas, "fake", "fake-1", 0.0)
+
+    assert [i["idea"] for i in nextup.suggest(session, creator, Lazy())["ideas"]] == ["Answer the question"]

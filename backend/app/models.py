@@ -179,6 +179,8 @@ class Creator(Base):
     follower_goal: Mapped[int | None] = mapped_column(Integer)
     # The latest creative read of their recent reels (app.services.creative).
     creative_audit: Mapped[dict | None] = mapped_column(JSONType)
+    # Ideas to make next, each with the evidence it rests on. See app.services.nextup.
+    next_reels: Mapped[dict | None] = mapped_column(JSONType)
     # When the creator confirmed they are 18 or over. The terms require it; sign-up asks once.
     adult_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
