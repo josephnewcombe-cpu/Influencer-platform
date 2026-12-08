@@ -109,6 +109,13 @@ class ProfileIn(BaseModel):
     display_name: str | None = Field(default=None, max_length=200)
     goal: Goal | None = None
     follower_goal: int | None = Field(default=None, ge=0, le=100_000_000)  # 0 clears it
+    voice: str | None = Field(default=None, max_length=400)  # how they describe the way they write
+
+
+class OptionsIn(BaseModel):
+    kind: str = Field(pattern="^(hook|caption)$")
+    nudge: str | None = Field(default=None, pattern="^(shorter|bolder|warmer|funnier|plainer)$")
+    current: str | None = Field(default=None, max_length=2200)
 
 
 class InviteIn(BaseModel):
@@ -221,6 +228,8 @@ def update_me(body: ProfileIn, creator: Creator = Depends(current_creator), sess
         creator.goal = body.goal
     if body.follower_goal is not None:
         creator.follower_goal = body.follower_goal or None
+    if body.voice is not None:
+        creator.onboarding = {**(creator.onboarding or {}), "voice": body.voice.strip()}
     session.commit()
     return _row(creator, "id", "display_name", "goal", "follower_goal")
 
@@ -1004,6 +1013,74 @@ def edit_variant(
     if needs_render:
         jobs.defer("render_variant", variant_id=str(v.id))
     return _test_out(session, test)
+
+
+def _voice(session: Session, creator: Creator, kind: str) -> dict:
+    """What we know about how this creator writes: their own note, wording they chose, and past captions."""
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    captions = [
+        c
+        for c in session.scalars(
+            select(Post.caption)
+            .where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))
+            .order_by(Post.published_at.desc())
+            .limit(10)
+        )
+        if c and c.strip()
+    ]
+    concept_ids = select(Concept.id).where(Concept.creator_id == creator.id).scalar_subquery()
+    test_ids = select(Test.id).where(Test.concept_id.in_(concept_ids)).scalar_subquery()
+    key = "hook_text" if kind == "hook" else "caption"
+    chosen = []
+    for v in session.scalars(
+        select(Variant)
+        .where(Variant.test_id.in_(test_ids), Variant.approved_at.is_not(None))
+        .order_by(Variant.approved_at.desc())
+        .limit(12)
+    ):
+        text = (v.recipe or {}).get(key)
+        if text and text not in chosen:
+            chosen.append(text)
+    about = creator.onboarding or {}
+    return {"note": about.get("voice"), "viewer": about.get("viewer"), "chosen": chosen[:8], "captions": captions}
+
+
+@router.post("/variants/{variant_id}/options")
+def more_options(
+    variant_id: uuid.UUID,
+    body: OptionsIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """Several other ways to word a version's opening line or caption, in the creator's own voice.
+
+    Nothing is changed here: the creator picks one, edits it if they like, and saves."""
+    v = _owned(session, Variant, variant_id, creator)
+    test = session.get(Test, v.test_id)
+    concept = session.get(Concept, test.concept_id)
+    key = "hook_text" if body.kind == "hook" else "caption"
+    current = body.current if body.current is not None else (v.recipe or {}).get(key, "")
+    try:
+        options, _ = logged_call(
+            session,
+            get_model_client(),
+            "more_options",
+            {"variant_id": str(v.id), "kind": body.kind, "nudge": body.nudge},
+            "more_options",
+            creator_id=creator.id,
+            test_id=test.id,
+            kind=body.kind,
+            concept=concept.idea,
+            current=current,
+            voice=_voice(session, creator, body.kind),
+            nudge=body.nudge,
+            n=4,
+        )
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(502, "We couldn't write more options just now. Try again in a moment.") from exc
+    session.commit()
+    return {"kind": body.kind, "options": options}
 
 
 @router.post("/tests/{test_id}/approve-all")

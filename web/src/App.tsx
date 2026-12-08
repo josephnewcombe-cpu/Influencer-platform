@@ -1974,12 +1974,14 @@ function VersionCard(props: {
                 Opening line on screen
               </label>
               <input id={`hook-${v.id}`} className="text-input" maxLength={80} value={hook} onChange={(e) => setHook(e.target.value)} />
+              <MoreOptions variantId={v.id} kind="hook" current={hook} onPick={setHook} />
             </div>
             <div className="field-group">
               <label className="field-label" htmlFor={`cap-${v.id}`}>
                 Caption
               </label>
               <textarea id={`cap-${v.id}`} className="text-area" rows={3} value={caption} onChange={(e) => setCaption(e.target.value)} />
+              <MoreOptions variantId={v.id} kind="caption" current={caption} onPick={setCaption} />
             </div>
             <div className="flex gap-2">
               <button
@@ -2001,6 +2003,52 @@ function VersionCard(props: {
         )}
       </div>
     </article>
+  )
+}
+
+const NUDGES = ['shorter', 'bolder', 'warmer', 'funnier', 'plainer'] as const
+
+// Several other ways to say it, in the creator's voice. Tapping one puts it in the box; nothing saves until they say so.
+function MoreOptions({ variantId, kind, current, onPick }: { variantId: string; kind: 'hook' | 'caption'; current: string; onPick: (text: string) => void }) {
+  const [options, setOptions] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const ask = (nudge?: string) => {
+    setBusy(true)
+    setError(null)
+    api<{ options: string[] }>(`/variants/${variantId}/options`, { body: { kind, nudge, current } })
+      .then((r) => setOptions(r.options), (e) => setError(e.message))
+      .finally(() => setBusy(false))
+  }
+  if (!options)
+    return (
+      <>
+        <button type="button" className="link-quiet" disabled={busy} onClick={() => ask()}>
+          {busy ? 'Writing options…' : kind === 'hook' ? 'Show me other opening lines' : 'Show me other captions'}
+        </button>
+        <ErrorText error={error} />
+      </>
+    )
+  return (
+    <div className="options-box">
+      <span className="field-label">Tap one that sounds like you</span>
+      <div className="options-list">
+        {options.map((o) => (
+          <button key={o} type="button" className={`option-item ${o === current ? 'is-picked' : ''}`} onClick={() => onPick(o)}>
+            {o}
+          </button>
+        ))}
+      </div>
+      <div className="options-nudges">
+        <span className="goal-note">{busy ? 'Writing…' : 'Not quite? Make them'}</span>
+        {NUDGES.map((n) => (
+          <button key={n} type="button" className="btn-pill-sm" disabled={busy} onClick={() => ask(n)}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <ErrorText error={error} />
+    </div>
   )
 }
 
@@ -2741,13 +2789,14 @@ function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const [name, setName] = useState(me.display_name ?? '')
   const [goal, setGoal] = useState(me.goal)
   const [target, setTarget] = useState(me.follower_goal ? String(me.follower_goal) : '')
+  const [voice, setVoice] = useState(me.onboarding?.voice ?? '')
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const number = Number(target.replace(/[^0-9]/g, '')) || 0
   const followers = me.instagram?.followers_count ?? 0
   const save = () => {
     setError(null)
-    api('/me', { method: 'PATCH', body: { display_name: name, goal, follower_goal: number } }).then(
+    api('/me', { method: 'PATCH', body: { display_name: name, goal, follower_goal: number, voice } }).then(
       () => {
         setSaved(true)
         reloadMe()
@@ -2786,6 +2835,15 @@ function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             ? `You’re already at ${followers.toLocaleString()}. Pick a number above that.`
             : `You’re at ${followers.toLocaleString()} today. Leave this empty and we’ll aim for the next round number.`}
         </p>
+      </div>
+      <div className="scard">
+        <div className="field-group">
+          <label className="field-label" htmlFor="set-voice">
+            How you write
+          </label>
+          <textarea id="set-voice" className="text-area" rows={3} maxLength={400} placeholder="For example: dry and a bit sarcastic, short sentences, no exclamation marks" value={voice} onChange={(e) => (setVoice(e.target.value), setSaved(false))} />
+        </div>
+        <p className="helper-note">We use this, your past captions and the wording you approve to write opening lines and captions that sound like you.</p>
       </div>
       <div className="action-area">
         <button type="button" className="btn-pill-dark is-wide" disabled={name.trim().length < 1 || (number > 0 && number <= followers)} onClick={save}>

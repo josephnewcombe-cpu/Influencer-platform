@@ -154,3 +154,19 @@ def test_numbers_add_up_for_the_period(session, fake_ig, cipher, tmp_path):
     who = numbers.summary(session, creator, days=7, now=later)["community"]
     assert who["followers"]["gender"][0]["label"] == "F" and 0.6 < who["followers"]["gender"][0]["share"] < 0.7
     assert [a["label"] for a in who["followers"]["age"]][:2] == ["13-17", "18-24"] and who["engaged"]["city"] == []
+
+
+def test_more_wording_options_lean_on_what_the_creator_chose(session, fake_ig, cipher, tmp_path):
+    from app.api.routes import OptionsIn, _voice, more_options
+    from app.models import Variant
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    creator.onboarding = {**(creator.onboarding or {}), "voice": "dry, no exclamation marks"}
+    voice = _voice(session, creator, "hook")
+    assert voice["note"] == "dry, no exclamation marks" and win_hook in voice["chosen"]
+
+    v = session.scalar(select(Variant).where(Variant.test_id == test.id))
+    before = dict(v.recipe)
+    out = more_options(v.id, OptionsIn(kind="hook", nudge="shorter"), creator, session)
+    assert len(out["options"]) == 4 and len(set(out["options"])) == 4
+    assert v.recipe == before  # suggesting changes nothing until the creator saves

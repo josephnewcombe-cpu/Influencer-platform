@@ -332,6 +332,43 @@ class GeminiModelClient:
                 )
         return self._result(themes, usage)
 
+    def more_options(self, *, kind, concept, current, voice, nudge, n):
+        what = (
+            "lines of on-screen text for the first three seconds of the reel, each under 60 characters"
+            if kind == "hook"
+            else "captions for the reel, each one to three sentences, with two hashtags at most"
+        )
+        lines = [
+            f"A creator is choosing the wording for an Instagram reel about {concept!r}. Write {n} different {what}.",
+            f"What it says now: {current!r}. Do not repeat it." if current.strip() else "",
+            "They must sound like this creator wrote them. Copy their rhythm, sentence length, punctuation, "
+            "capitalisation and use of emoji. Use no emoji unless their own writing does.",
+        ]
+        if voice.get("note"):
+            lines.append(f"How they describe their own voice: {voice['note']!r}. Follow this above all.")
+        if voice.get("chosen"):
+            lines.append(
+                "Wording they approved before (a strong guide):\n- "
+                + "\n- ".join(voice["chosen"])
+            )
+        if voice.get("captions"):
+            lines.append("Their past captions:\n- " + "\n- ".join(c[:300] for c in voice["captions"]))
+        if voice.get("viewer"):
+            lines.append(f"Who they make reels for: {voice['viewer']!r}.")
+        if nudge:
+            lines.append(f"Compared with what it says now, make these {nudge}, while still sounding like them.")
+        lines.append("Make the options clearly different from each other. Promise nothing the idea does not deliver.")
+        out, usage = self._generate([{"text": "\n".join(x for x in lines if x)}], _arr(STR), temperature=0.9)
+        seen, picks = set(), []
+        for o in out or []:
+            text = " ".join(str(o).split()).strip('"“”')
+            if text and text.lower() not in seen and text != current.strip():
+                seen.add(text.lower())
+                picks.append(text[:80] if kind == "hook" else text)
+        if not picks:
+            raise ModelError("Gemini returned no options")
+        return self._result(picks[:n], usage)
+
     def remix_hooks(self, *, summary, caption, original_hook, goal, hypotheses, notes, n):
         aim = {
             "grow": "make someone who has never seen this creator stop, watch and share or follow",

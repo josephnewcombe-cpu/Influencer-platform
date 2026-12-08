@@ -26,6 +26,7 @@ PROMPT_VERSIONS = {
     "remix_hooks": "remix-v1",
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v2",
+    "more_options": "options-v1",
 }
 
 
@@ -66,6 +67,9 @@ class ModelClient(Protocol):
         hypotheses: list[str],
         notes: list[str],
         n: int,
+    ) -> ModelResult: ...
+    def more_options(
+        self, *, kind: str, concept: str, current: str, voice: dict, nudge: str | None, n: int
     ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
@@ -227,6 +231,13 @@ class FakeModelClient:
     def remix_hooks(self, *, summary, caption, original_hook, goal, hypotheses, notes, n):
         kinds = ["Why", "The truth about", "Nobody tells you about", "Stop scrolling:", "My honest take on"]
         return self._r([f"{kinds[i % len(kinds)]} {summary[:30]}" for i in range(n)])
+
+    def more_options(self, *, kind, concept, current, voice, nudge, n):
+        tone = f" ({nudge})" if nudge else ""
+        if kind == "hook":
+            starts = ["What if", "The truth about", "Nobody tells you:", "Stop scrolling.", "I was wrong about"]
+            return self._r([f"{starts[i % len(starts)]} {concept[:34]}{tone}" for i in range(n)])
+        return self._r([f"{concept}, take {i + 1}{tone}. Save this for later." for i in range(n)])
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())

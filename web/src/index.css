@@ -1820,3 +1820,11 @@ button.wait-item, a.wait-item { cursor: pointer; }
 .nums .reel-thumb.is-empty { background: var(--chart-soft); }
 .nums .empty-note { font-size: 14px; line-height: 19px; color: var(--muted); margin-top: 10px; }
 .nums .delta-pill.is-neutral { color: var(--muted-strong); background: var(--bg-page); }
+
+/* Wording options: tappable lines built from the choice and pill styles. */
+.options-box { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 14px; border-radius: 18px; background: var(--bg-page); }
+.options-list { display: flex; flex-direction: column; gap: 8px; }
+.option-item { text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border-card); background: var(--bg-card); font-family: inherit; font-size: 15px; line-height: 20px; color: var(--ink); cursor: pointer; transition: border-color 150ms ease; }
+.option-item.is-picked { border-color: var(--border-highlight); }
+.options-nudges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.field-group .link-quiet { align-self: flex-start; margin-top: 6px; }
