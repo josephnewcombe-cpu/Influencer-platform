@@ -1862,3 +1862,54 @@ button.wait-item, a.wait-item { cursor: pointer; }
   background: var(--tag-learn-bg);
   margin: 6px 0;
 }
+
+/* The first read after connecting: one row per step */
+.setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 14px 0;
+}
+.setup-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--ink);
+}
+.setup-step.is-todo {
+  color: var(--muted-light);
+}
+.setup-copy {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.setup-dot {
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-card);
+  flex-shrink: 0;
+}
+.setup-step.is-done .setup-dot {
+  background: var(--tag-learn-ink);
+  border-color: var(--tag-learn-ink);
+}
+.setup-step.is-now .setup-dot {
+  border-color: var(--chart-top);
+  background: var(--chart-top);
+  animation: setup-pulse 1.4s ease-in-out infinite;
+}
+@keyframes setup-pulse {
+  50% {
+    transform: scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .setup-step.is-now .setup-dot {
+    animation: none;
+  }
+}

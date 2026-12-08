@@ -648,6 +648,11 @@ function Connect() {
         </svg>
         <span>You approve every post first. We never post on our own.</span>
       </div>
+      <div className="scard">
+        <span className="card-label">What happens next</span>
+        <p className="next-text">We read your last 50 reels, watch them and read their comments. It usually takes 10 to 15 minutes.</p>
+        <p className="helper-note">You don’t have to wait. You can close the app and we’ll email you when it’s ready.</p>
+      </div>
       <ErrorText error={error} />
     </SetupShell>
   )
@@ -678,6 +683,53 @@ type Creative =
       reels_watched: number
     }
 const CREATIVE_AREA: Record<string, string> = { message: 'What you talk about', viewer: 'Who you talk to', tone: 'How you sound', look: 'How it looks', aim: 'What each reel is for', ending: 'What you ask for' }
+
+type Setup =
+  | { status: 'none' }
+  | { status: 'working' | 'slow' | 'failed' | 'ready'; steps: { key: string; label: string; detail: string | null; state: 'done' | 'now' | 'todo' }[]; usual_minutes: [number, number]; minutes_so_far: number }
+
+// The first read after connecting: what is done, what is running, and that it is fine to leave.
+function SetupCard({ s, email, onRetry }: { s: Exclude<Setup, { status: 'none' }>; email: boolean; onRetry: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const retry = () => {
+    setBusy(true)
+    api('/me/setup/retry', { method: 'POST' })
+      .then(onRetry, () => {})
+      .finally(() => setBusy(false))
+  }
+  return (
+    <section className={`jcard ${s.status === 'failed' ? 'card-ideas' : 'card-highlight'}`} aria-label="Getting to know your reels" aria-live="polite">
+      <span className="card-label">{s.status === 'failed' ? 'We hit a problem' : 'Getting to know your reels'}</span>
+      <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+        {s.status === 'failed'
+          ? 'We couldn’t finish reading your reels from Instagram.'
+          : s.status === 'slow'
+            ? 'This is taking longer than usual.'
+            : `This usually takes ${s.usual_minutes[0]} to ${s.usual_minutes[1]} minutes.`}
+      </p>
+      <div className="setup-steps">
+        {s.steps.map((step) => (
+          <div key={step.key} className={`setup-step is-${s.status === 'failed' && step.state === 'now' ? 'todo' : step.state}`}>
+            <span className="setup-dot" aria-hidden />
+            <span className="setup-copy">
+              <span>{step.label}</span>
+              {step.detail && <span className="finding-meta">{step.detail}</span>}
+            </span>
+            <span className="finding-meta">{step.state === 'done' ? 'Done' : step.state === 'now' && s.status !== 'failed' ? 'Now' : ''}</span>
+          </div>
+        ))}
+      </div>
+      {s.status === 'working' && <p className="card-sub">{email ? 'You can close the app. We’ll email you when it’s ready.' : 'You can close the app and come back. It carries on without you.'} What we’ve found so far is below.</p>}
+      {s.status === 'slow' && <p className="card-sub">It’s still going after {s.minutes_so_far} minutes. You can keep waiting, or start it again. Nothing you’ve done is lost.</p>}
+      {s.status === 'failed' && <p className="card-sub">This is usually a blip at Instagram’s end. Try again, and if it keeps happening, reconnect Instagram in Settings.</p>}
+      {(s.status === 'slow' || s.status === 'failed') && (
+        <button type="button" className="btn-pill-sm is-selected" disabled={busy} onClick={retry}>
+          {busy ? 'Starting…' : s.status === 'failed' ? 'Try again' : 'Start it again'}
+        </button>
+      )}
+    </section>
+  )
+}
 
 // The creative read of the page as a whole: what a stranger would make of it.
 function CreativeCard({ c }: { c: Creative }) {
@@ -1333,6 +1385,14 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const creative = useLoad(() => api<Creative>('/me/creative'))
+  const setup = useLoad(() => api<Setup>('/me/setup'))
+  const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
+  useEffect(() => {
+    if (!setupBusy) return
+    // While the first read runs, keep the steps and the findings below them fresh.
+    const t = setTimeout(() => (setup.reload(), audit.reload(), creative.reload()), 6000)
+    return () => clearTimeout(t)
+  }, [setup.data, setupBusy])
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const wins = useLoad(() => api<Win[]>('/me/wins'))
@@ -1385,6 +1445,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         </Link>
       </header>
 
+      {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
         <section key={w.id} className="jcard card-win" aria-label="Good news">

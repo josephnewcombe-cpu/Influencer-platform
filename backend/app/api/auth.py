@@ -33,7 +33,7 @@ from app.integrations.crypto import get_cipher
 from app.integrations.instagram import InstagramError, NoInstagramAccount, get_instagram_client
 from app.integrations.storage import get_storage
 from app.models import Creator, LoginToken
-from app.services import accounts
+from app.services import accounts, setup
 from app.worker import jobs
 
 log = logging.getLogger(__name__)
@@ -428,6 +428,7 @@ def meta_callback(
         session.rollback()
         log.exception("Meta login failed")
         return _back("connect=failed")
+    setup.begin(acct)
     session.commit()
     jobs.defer("ingest_account", account_id=str(acct.id))
     response = _back("connect=ok")

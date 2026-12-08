@@ -103,10 +103,20 @@ def ingest_account(account_id: str) -> int:
     from app.services.accounts import ingest_back_catalogue
 
     ig, cipher, model, _ = _deps()
-    with unit_of_work() as s:
-        acct = s.get(IgAccount, uuid.UUID(account_id))
-        new = ingest_back_catalogue(s, acct, ig, cipher, model)
-        creator_id = str(acct.creator_id)
+    from app.services import setup
+
+    try:
+        with unit_of_work() as s:
+            acct = s.get(IgAccount, uuid.UUID(account_id))
+            new = ingest_back_catalogue(s, acct, ig, cipher, model)
+            creator_id = str(acct.creator_id)
+            setup.mark(acct, ingested_at=True, failed_at=None)
+    except Exception:
+        with unit_of_work() as s:  # say so on the creator's screen instead of leaving it spinning
+            acct = s.get(IgAccount, uuid.UUID(account_id))
+            if acct is not None and not (acct.setup or {}).get("ready_at"):
+                setup.mark(acct, failed_at=True)
+        raise
     try:
         from app.models import Creator
         from app.services import moments
@@ -144,7 +154,7 @@ def refresh_accounts(timestamp: int) -> int:
 def tag_account(account_id: str) -> int:
     """Have the model watch each reel that has no video tags yet. One reel per transaction."""
     from app.models import Creator, IgAccount, Post
-    from app.services import tagging
+    from app.services import setup, tagging
     from app.services.accounts import token_for
 
     ig, cipher, model, storage = _deps()
@@ -155,6 +165,8 @@ def tag_account(account_id: str) -> int:
         sources = tagging.sources_for_account(s, acct, ig, token_for(s, acct, ig, cipher), storage)
         creator = s.get(Creator, acct.creator_id)
         creator_id, unread = str(acct.creator_id), creator.creative_audit is None
+        unread = unread or not (acct.setup or {}).get("ready_at")
+        setup.watching(acct, len(sources))
     done = 0
     for post_id, source in list(sources.items())[:TAG_BATCH]:
         try:
@@ -163,6 +175,10 @@ def tag_account(account_id: str) -> int:
             done += 1
         except Exception:
             log.exception("could not tag post %s", post_id)
+    with unit_of_work() as s:
+        # Reels that could not be watched are not tried again in this read, so count them as done.
+        more = len(sources) > TAG_BATCH and done
+        setup.watching(s.get(IgAccount, uuid.UUID(account_id)), len(sources) - done if more else 0)
     if len(sources) > TAG_BATCH and done:
         tag_account.defer(account_id=account_id)  # media links expire, so start the next batch afresh
     elif done or unread:
@@ -177,10 +193,26 @@ def creative_audit(creator_id: str) -> int:
     from app.services import creative
 
     _, _, model, _ = _deps()
-    with unit_of_work() as s:
-        creator = s.get(Creator, uuid.UUID(creator_id))
-        out = creative.review(s, creator, model) if creator else None
+    out = None
+    try:
+        with unit_of_work() as s:
+            creator = s.get(Creator, uuid.UUID(creator_id))
+            out = creative.review(s, creator, model) if creator else None
+    finally:
+        _setup_done(creator_id)
     return len(out["issues"]) if out else 0
+
+
+def _setup_done(creator_id: str) -> None:
+    """The first read is over, whether or not the last step had anything to say."""
+    from sqlalchemy import select
+
+    from app.models import IgAccount
+    from app.services import setup
+
+    with unit_of_work() as s:
+        for acct in s.scalars(select(IgAccount).where(IgAccount.creator_id == uuid.UUID(creator_id))):
+            setup.finish(s, acct)
 
 
 @app.task(queue="analyse")
@@ -204,6 +236,15 @@ def detect_audiences(creator_id: str) -> int:
                 detect_themes(s, creator, model, only_if_changed=True)
     except Exception:
         log.exception("could not read comment themes for %s", creator_id)
+    with unit_of_work() as s:
+        from sqlalchemy import select
+
+        from app.models import IgAccount
+        from app.services import setup
+
+        for acct in s.scalars(select(IgAccount).where(IgAccount.creator_id == uuid.UUID(creator_id))):
+            if (acct.setup or {}).get("started_at"):
+                setup.mark(acct, comments_at=True)
     return n
 
 

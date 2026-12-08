@@ -321,3 +321,38 @@ def test_the_creative_audit_keeps_only_points_backed_by_several_reels(session, f
             return ModelResult({"about": "x", "steady": [], "issues": issues}, "fake", "fake-1", 0.0)
 
     assert [i["area"] for i in creative.review(session, creator, Loose())["issues"]] == ["viewer"]
+
+
+def test_setup_progress_moves_through_its_steps_and_emails_once_when_ready(session, fake_ig, cipher, tmp_path):
+    from datetime import UTC, datetime
+
+    from app.models import IgAccount
+    from app.services import setup
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    acct = session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)).first()
+    now = datetime.now(UTC)
+    assert setup.status(session, acct, now) == {"status": "none"}  # connected before this existed
+
+    setup.begin(acct, now)
+    states = lambda at=now: [s["state"] for s in setup.status(session, acct, at)["steps"]]  # noqa: E731
+    assert states() == ["now", "todo", "todo", "todo"]
+    setup.mark(acct, now, ingested_at=True)
+    setup.watching(acct, 9)
+    setup.watching(acct, 3)
+    out = setup.status(session, acct, now)
+    assert states() == ["done", "now", "now", "todo"] and out["steps"][1]["detail"] == "6 of 9 watched"
+    assert out["status"] == "working" and setup.status(session, acct, now + timedelta(minutes=45))["status"] == "slow"
+
+    setup.mark(acct, now, failed_at=True)
+    assert setup.status(session, acct, now)["status"] == "failed"
+
+    mailer.notices.clear()
+    creator.email = creator.email or "maya@example.com"
+    setup.watching(acct, 0)
+    setup.mark(acct, now, comments_at=True)
+    assert setup.finish(session, acct, now) is True and setup.finish(session, acct, now) is False
+    assert setup.status(session, acct, now)["status"] == "ready" and states() == ["done"] * 4
+    assert len(mailer.notices) == 1 and "reels are read" in mailer.notices[0][1].lower()
+    setup.begin(acct, now)  # signing in again later does not restart it
+    assert setup.status(session, acct, now)["status"] == "ready"

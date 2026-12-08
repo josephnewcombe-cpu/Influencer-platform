@@ -63,6 +63,7 @@ from app.services import (
     planner,
     publisher,
     remix,
+    setup,
     similar,
     themes,
     verdicts,
@@ -390,6 +391,32 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
         "patterns": patterns.find(session, creator)[:5],
         "reels_watched": _watched(session, acct_ids),
     }
+
+
+@router.get("/me/setup")
+def my_setup(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """How far the first read of a newly connected account has got."""
+    return setup.status(session, _live_account(session, creator))
+
+
+@router.post("/me/setup/retry", status_code=202)
+def retry_setup(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Start the first read again after it failed or stalled."""
+    acct = _live_account(session, creator)
+    if acct is None:
+        raise HTTPException(400, "Connect Instagram first.")
+    if not (acct.setup or {}).get("ready_at"):
+        acct.setup = {}
+        setup.begin(acct)
+        session.commit()
+    jobs.defer("ingest_account", account_id=str(acct.id))
+    return setup.status(session, acct)
+
+
+def _live_account(session: Session, creator: Creator) -> IgAccount | None:
+    return session.scalar(
+        select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
+    )
 
 
 @router.get("/me/creative")
