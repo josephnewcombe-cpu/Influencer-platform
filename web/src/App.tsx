@@ -3216,6 +3216,38 @@ function SchedulePage() {
 
 // ---------- settings and privacy ----------
 
+// Reviewers only: put someone on the pilot list so they can sign in.
+function InviteCard() {
+  const [email, setEmail] = useState('')
+  const [done, setDone] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const invite = () => {
+    setError(null)
+    api<{ email: string }>('/review/invites', { method: 'POST', body: { email: email.trim() } }).then(
+      (r) => {
+        setDone(r.email)
+        setEmail('')
+      },
+      (e) => setError(e.message),
+    )
+  }
+  return (
+    <div className="scard">
+      <div className="field-group">
+        <label className="field-label" htmlFor="set-invite">
+          Invite someone to the pilot
+        </label>
+        <input id="set-invite" className="text-input" type="email" inputMode="email" autoCapitalize="none" placeholder="Their email address" value={email} onChange={(e) => (setEmail(e.target.value), setDone(null))} />
+      </div>
+      <p className="helper-note">{done ? `${done} can now sign in with that email. We don’t send them anything, so tell them yourself.` : 'Only you see this. They sign in with this exact email, by Google or by email link.'}</p>
+      <button type="button" className="btn-pill-sm is-selected" disabled={!/^\S+@\S+\.\S+$/.test(email.trim())} onClick={invite}>
+        Add them
+      </button>
+      <ErrorText error={error} />
+    </div>
+  )
+}
+
 function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const [name, setName] = useState(me.display_name ?? '')
   const [goal, setGoal] = useState(me.goal)
@@ -3283,6 +3315,8 @@ function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         </button>
         <ErrorText error={error} />
       </div>
+
+      {me.reviewer && <InviteCard />}
 
       <div className="scard">
         <span className="card-label">Instagram</span>
