@@ -295,3 +295,21 @@ def test_background_comment_reads_skip_the_model_until_new_comments_arrive(sessi
     audience.detect_audiences(session, creator, model, now=NOW, only_if_changed=True)
     themes.detect_themes(session, creator, model, now=NOW, only_if_changed=True)
     assert (calls("comment_groups"), calls("comment_themes")) == (2, 3)
+
+
+def test_patterns_fall_back_to_views_when_most_reels_have_no_shares(session, fake_ig, cipher, tmp_path):
+    from app.models import MetricSnapshot
+
+    creator, acct, video = setup(session, fake_ig, cipher, tmp_path)
+    model = WatchingModel()
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, model, now=NOW)
+    for post in session.scalars(select(Post)).all():
+        tagging.tag_post(session, post, model, str(video))
+    for snap in session.scalars(select(MetricSnapshot)).all():
+        snap.shares = 0
+        snap.saves = 0
+    session.flush()
+
+    found = patterns.find(session, creator)
+    assert all("0.0x" not in p["finding"] for p in found)
+    assert all("views" in p["finding"] for p in found)

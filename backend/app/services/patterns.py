@@ -20,6 +20,7 @@ from app.models import Creator, IgAccount, Post, TagSet
 MIN_REELS = 4  # a value needs this many reels before it is compared
 MIN_TOTAL = 8
 NOTABLE = 1.25  # a quarter above or below typical
+SPARSE = 0.75  # below this share of reels with any result, compare views instead
 
 METRIC_WORDS = {
     "shares_per_reach": "shares",
@@ -28,8 +29,12 @@ METRIC_WORDS = {
 }
 
 
-def tagged_results(session: Session, creator: Creator) -> list[tuple[Post, dict, float]]:
-    """Every post with both tags and a result on the creator's lead metric."""
+def tagged_results(session: Session, creator: Creator) -> list[tuple[Post, dict, float, int]]:
+    """Every post with both tags and a result on the creator's lead metric, with its views.
+
+    Trials go to strangers and are read separately, so they are left out here whenever there
+    are enough ordinary reels to compare.
+    """
     from app.services.verdicts import _snapshot, _value
 
     metric = LEAD_METRIC_FOR_GOAL[creator.goal]
@@ -39,10 +44,12 @@ def tagged_results(session: Session, creator: Creator) -> list[tuple[Post, dict,
         ts = session.scalar(select(TagSet).where(TagSet.post_id == post.id).order_by(TagSet.created_at.desc()))
         if ts is None:
             continue
-        val, _ = _value(metric, _snapshot(session, post), post)
+        snap = _snapshot(session, post)
+        val, _ = _value(metric, snap, post)
         if val is not None:
-            rows.append((post, ts.tags or {}, val))
-    return rows
+            rows.append((post, ts.tags or {}, val, (snap.views or 0) if snap else 0))
+    main = [r for r in rows if not r[0].is_trial]
+    return main if len(main) >= MIN_TOTAL else rows
 
 
 def find(session: Session, creator: Creator) -> list[dict]:
@@ -50,14 +57,20 @@ def find(session: Session, creator: Creator) -> list[dict]:
     rows = tagged_results(session, creator)
     if len(rows) < MIN_TOTAL:
         return []
-    typical = statistics.median(v for _, _, v in rows)
+    metric = METRIC_WORDS.get(LEAD_METRIC_FOR_GOAL[creator.goal].value, "results")
+    scored = [(tags, val) for _, tags, val, _ in rows]
+    # A small account often has no shares or saves on most reels, and a group's usual result is
+    # then zero whatever its reels were like. Views are the honest comparison in that case.
+    if sum(1 for _, v in scored if v > 0) < SPARSE * len(scored):
+        scored = [(tags, float(views)) for _, tags, _, views in rows]
+        metric = "views"
+    typical = statistics.median(v for _, v in scored)
     if typical <= 0:
         return []
-    metric = METRIC_WORDS.get(LEAD_METRIC_FOR_GOAL[creator.goal].value, "results")
     out = []
     for key, name in PATTERN_KEYS.items():
         groups: dict[str, list[float]] = {}
-        for _, tags, val in rows:
+        for tags, val in scored:
             if tags.get(key) not in (None, "", "other", "none"):
                 groups.setdefault(tags[key], []).append(val)
         if len(groups) < 2:
