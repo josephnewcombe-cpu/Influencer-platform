@@ -402,3 +402,37 @@ def test_reels_kept_off_the_grid_are_read_as_trials_and_views_stand_in_for_missi
     items[0] = MediaItem("m-trial", "A trial", now - timedelta(days=2), shared_to_feed=True)  # she shared it
     accounts.ingest_back_catalogue(session, acct, Ig(), cipher, None, now)
     assert by["m-trial"].is_trial and by["m-trial"].graduated_at == now
+
+
+def test_trial_history_says_which_trials_travelled_and_which_are_still_unshared(session, cipher):
+    from datetime import UTC, datetime
+
+    from app.models import Creator, IgAccount, MetricSnapshot, SnapshotAge, TagSet
+    from app.services import trials
+
+    creator = Creator(email="history@example.com")
+    session.add(creator)
+    session.flush()
+    acct = IgAccount(creator_id=creator.id, ig_user_id="ig-history", username="h")
+    session.add(acct)
+    session.flush()
+    now = datetime.now(UTC)
+    views = [900, 1000, 1100, 1000, 950, 5000, 4200, 1050, 4600, 980]
+    for i, v in enumerate(views):
+        post = Post(ig_account_id=acct.id, ig_media_id=f"t{i}", caption=f"Trial {i}", is_trial=True)
+        post.published_at = now - timedelta(days=i + 1)
+        post.graduated_at = now if i == 6 else None
+        session.add(post)
+        session.flush()
+        session.add(MetricSnapshot(post_id=post.id, age=SnapshotAge.BACKFILL, taken_at=now, views=v, reach=v, shares=3))
+        tags = {"hook_type": "question" if v > 4000 else "claim", "format": "voiceover"}
+        session.add(TagSet(post_id=post.id, vocabulary_version=2, tags=tags, source="video"))
+    session.flush()
+
+    out = trials.summary(session, creator)
+    assert (out["trials"], out["usual_views"], out["strong"]) == (10, 1025, 3)
+    assert [b["caption"] for b in out["best"]] == ["Trial 5", "Trial 8", "Trial 6"]
+    assert [t["caption"] for t in out["to_share"]] == ["Trial 5", "Trial 8"]  # trial 6 is already shared
+    top = out["patterns"][0]
+    assert (top["label"], top["name"], top["outcome"], top["trials"]) == ("question", "hook", "works", 3)
+    assert trials.summary(session, Creator(id=creator.id, email="x")) is not None

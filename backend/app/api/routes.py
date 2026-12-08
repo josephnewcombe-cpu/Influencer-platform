@@ -66,6 +66,7 @@ from app.services import (
     setup,
     similar,
     themes,
+    trials,
     verdicts,
 )
 from app.services.verdicts import _snapshot, _value
@@ -368,7 +369,11 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
     acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == creator.id)))
     rows = []
     # The audit covers what the creator posted on their own, not this product's test variants.
-    for post in session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))):
+    own = select(Post).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))
+    # Trial reels only reach strangers, so they have their own card; this one is the main reels.
+    # With no main reels at all (an account that only posts trials) the trials stand in.
+    main = list(session.scalars(own.where(Post.is_trial.is_(False))))
+    for post in main or session.scalars(own):
         val, reach = _value(metric, _snapshot(session, post), post)
         if val is not None:
             rows.append((post, val, reach))
@@ -391,6 +396,12 @@ def audit(creator: Creator = Depends(current_creator), session: Session = Depend
         "patterns": patterns.find(session, creator)[:5],
         "reels_watched": _watched(session, acct_ids),
     }
+
+
+@router.get("/me/trials")
+def my_trials(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """What the creator's trial reels have shown, including those posted before they joined."""
+    return trials.summary(session, creator) or {"trials": 0}
 
 
 @router.get("/me/setup")

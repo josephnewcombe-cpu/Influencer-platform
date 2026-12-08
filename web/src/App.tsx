@@ -693,6 +693,77 @@ type Creative =
     }
 const CREATIVE_AREA: Record<string, string> = { message: 'What you talk about', viewer: 'Who you talk to', tone: 'How you sound', look: 'How it looks', aim: 'What each reel is for', ending: 'What you ask for' }
 
+type TrialReel = { post_id: string; caption: string | null; permalink: string | null; published_at: string; views: number; shares: number; saves: number; times_usual: number | null; shared: boolean }
+type Trials =
+  | { trials: 0 }
+  | { trials: number; since: string; usual_views: number; described: number; strong: number; best: TrialReel[]; to_share: TrialReel[]; patterns: { finding: string; trials: number; outcome: 'works' | 'avoid' }[] }
+
+// Everything the creator's trial reels have shown, including trials posted before they joined.
+function TrialsCard({ t }: { t: Exclude<Trials, { trials: 0 }> }) {
+  const day = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
+  const reel = (r: TrialReel) => (
+    <div key={r.post_id} className="finding-item">
+      <p className="finding-text">{r.caption || `Trial from ${day(r.published_at)}`}</p>
+      <span className="finding-meta">
+        {r.views.toLocaleString()} views{r.times_usual ? `, ${r.times_usual}x your usual trial` : ''} · {r.shares} shares · {r.saves} saves · {day(r.published_at)}
+        {r.permalink && (
+          <>
+            {' · '}
+            <a className="underline" href={r.permalink} target="_blank" rel="noreferrer">
+              Open
+            </a>
+          </>
+        )}
+      </span>
+    </div>
+  )
+  return (
+    <section className="jcard" aria-label="What your trials show">
+      <span className="card-label">What your trials show</span>
+      <LearnTag />
+      <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+        {t.trials} trial reels since {day(t.since)}. A usual one gets {t.usual_views.toLocaleString()} views{t.strong > 0 ? `, and ${t.strong} went well past that.` : '.'}
+      </p>
+      {t.to_share.length > 0 && (
+        <>
+          <span className="card-label" style={{ marginTop: 16 }}>
+            Strong trials your followers haven’t seen
+          </span>
+          <div className="finding-list">{t.to_share.map(reel)}</div>
+          <p className="card-sub">These are the ones to turn into main reels. Share the trial with everyone in Instagram, or remake it with what you’ve learned.</p>
+        </>
+      )}
+      {t.to_share.length === 0 && (
+        <>
+          <span className="card-label" style={{ marginTop: 16 }}>
+            Your best trials
+          </span>
+          <div className="finding-list">{t.best.map(reel)}</div>
+        </>
+      )}
+      {t.patterns.length > 0 && (
+        <>
+          <span className="card-label" style={{ marginTop: 16 }}>
+            What the strong ones have in common
+          </span>
+          <div className="finding-list">
+            {t.patterns.map((p) => (
+              <div key={p.finding} className="finding-item">
+                <p className="finding-text">{p.finding}</p>
+                <span className="finding-meta">
+                  ({p.trials} trials) · a pattern in past trials, not yet tested side by side
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {t.patterns.length === 0 && t.described < t.trials && <p className="card-sub">We’re still watching these reels. What the strong ones have in common will appear here.</p>}
+      <p className="card-sub">Instagram doesn’t label trials, so we count reels you kept off your profile grid.</p>
+    </section>
+  )
+}
+
 type Setup =
   | { status: 'none' }
   | { status: 'working' | 'slow' | 'failed' | 'ready'; steps: { key: string; label: string; detail: string | null; state: 'done' | 'now' | 'todo' }[]; usual_minutes: [number, number]; minutes_so_far: number }
@@ -1395,11 +1466,12 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const creative = useLoad(() => api<Creative>('/me/creative'))
   const setup = useLoad(() => api<Setup>('/me/setup'))
+  const trials = useLoad(() => api<Trials>('/me/trials'))
   const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
   useEffect(() => {
     if (!setupBusy) return
     // While the first read runs, keep the steps and the findings below them fresh.
-    const t = setTimeout(() => (setup.reload(), audit.reload(), creative.reload()), 6000)
+    const t = setTimeout(() => (setup.reload(), audit.reload(), creative.reload(), trials.reload()), 6000)
     return () => clearTimeout(t)
   }, [setup.data, setupBusy])
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
@@ -1455,6 +1527,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
+      {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
         <section key={w.id} className="jcard card-win" aria-label="Good news">
