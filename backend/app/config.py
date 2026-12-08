@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     meta_app_secret: str = ""
     meta_redirect_uri: str = "http://localhost:8000/auth/meta/callback"
     meta_graph_version: str = "v24.0"
+    # Set to a Facebook Login for Business configuration id to use Meta's Unified Login, where the
+    # creator shares their Instagram account directly and no Facebook Page is needed.
+    meta_login_config_id: str = ""
     gemini_api_key: str = ""
     # An alias that tracks Google's current fast multimodal model; pin a version for the pilot.
     gemini_model: str = "gemini-flash-latest"

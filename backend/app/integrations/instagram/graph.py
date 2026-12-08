@@ -93,7 +93,12 @@ class GraphInstagramClient:
                 "redirect_uri": self.s.meta_redirect_uri,
                 "state": state,
                 "response_type": "code",
-                "scope": ",".join(SCOPES),
+                # Unified Login takes its permissions from the configuration, not from a scope list.
+                **(
+                    {"config_id": self.s.meta_login_config_id}
+                    if self.s.meta_login_config_id
+                    else {"scope": ",".join(SCOPES)}
+                ),
             }
         )
         return f"https://www.facebook.com/{self.s.meta_graph_version}/dialog/oauth?{q}"
@@ -107,9 +112,23 @@ class GraphInstagramClient:
             redirect_uri=self.s.meta_redirect_uri,
             code=code,
         )
+        if self.s.meta_login_config_id:
+            # Unified Login hands back the business's own long-lived token; there is nothing to swap.
+            return short["access_token"], self._expiry(short)
         return self.refresh_token(short["access_token"])
 
+    @staticmethod
+    def _expiry(data: dict) -> datetime:
+        """When a token runs out. A token with no stated end (set to never expire) gets a far date."""
+        seconds = int(data.get("expires_in") or 0)
+        return datetime.now(UTC) + (timedelta(seconds=seconds) if seconds else timedelta(days=3650))
+
     def refresh_token(self, token: str) -> tuple[str, datetime]:
+        if self.s.meta_login_config_id:
+            # VERIFY: a Unified Login token that expires is renewed through Meta's system-user token
+            # API, which we do not call yet. Until then keep using it; a dead token surfaces as
+            # TokenExpired on the next call and the creator is asked to reconnect.
+            return token, datetime.now(UTC) + timedelta(days=60)
         data = self._call(
             "GET",
             "oauth/access_token",
@@ -126,6 +145,24 @@ class GraphInstagramClient:
         # A Facebook Login token belongs to the Facebook user; the Instagram professional account
         # hangs off a Page they manage (Meta: "Instagram API with Facebook Login", get started).
         me = self._call("GET", "me", token, fields="id")
+        # Unified Login: the creator picks the Instagram account to share, with no Page involved.
+        try:
+            shared = self._call("GET", "me/assigned_instagram_accounts", token, fields="id,username").get("data", [])
+        except InstagramError:
+            shared = []  # a Facebook Login token has no such list
+        if shared and shared[0].get("id"):
+            ig_id = shared[0]["id"]
+            more = self._call("GET", ig_id, token, fields="username,followers_count")
+            return AccountInfo(
+                ig_id,
+                more.get("username") or shared[0].get("username", ""),
+                int(more.get("followers_count", 0)),
+                me.get("id"),
+            )
+        if self.s.meta_login_config_id:
+            err = NoInstagramAccount("No Instagram account was shared with this app.")
+            err.pages = None
+            raise err
         pages = self._call(
             "GET", "me/accounts", token, fields="instagram_business_account{id,username,followers_count}", limit=100
         )

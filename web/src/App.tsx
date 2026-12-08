@@ -73,6 +73,8 @@ const NOTICES: Record<string, string> = {
     "Facebook shared a Page with us, but there's no Instagram account linked to it. In Instagram go to Edit profile, then Page, and link your Facebook Page. Your Instagram also needs to be a Creator or Business account. Then try again.",
   'connect=nopage':
     "Facebook didn't share a Page with us. Try again, and on Facebook's screen choose your Page and your Instagram account when it asks which ones to share. If you have no Facebook Page yet, create one and link it in Instagram under Edit profile, then Page.",
+  'connect=notshared':
+    "No Instagram account was shared with us. Try again, and when it asks which Instagram account to share, choose yours. It needs to be a Creator or Business account.",
   'connect=taken': 'That Instagram account is already connected to a different sign-in.',
   'connect=failed': "Instagram didn't answer properly. Try again in a minute.",
 }
@@ -587,11 +589,18 @@ function Connect() {
   const [error, setError] = useState<string | null>(null)
   const [ticked, setTicked] = useState<string[]>([])
   const notice = useNotice()
-  const checks = [
-    ['Your Instagram is a Creator or Business account', 'Instagram settings → Account type and tools'],
-    ['It’s linked to a Facebook Page', 'Instagram → Edit profile → Page'],
-    ['You know your Facebook login', 'Instagram connects through Facebook'],
-  ]
+  const options = useLoad(() => api<{ page_needed?: boolean }>('/auth/options'))
+  const direct = options.data?.page_needed === false
+  const checks = direct
+    ? [
+        ['Your Instagram is a Creator or Business account', 'Instagram settings → Account type and tools'],
+        ['You know your Instagram password', 'You sign in with Instagram on the next screen'],
+      ]
+    : [
+        ['Your Instagram is a Creator or Business account', 'Instagram settings → Account type and tools'],
+        ['It’s linked to a Facebook Page', 'Instagram → Edit profile → Page'],
+        ['You know your Facebook login', 'Instagram connects through Facebook'],
+      ]
   return (
     <SetupShell
       step={2}
@@ -607,9 +616,9 @@ function Connect() {
               )
             }
           >
-            Continue with Facebook
+            {direct ? 'Continue to Instagram' : 'Continue with Facebook'}
           </SetupButton>
-          <p className="btn-caption">On the Facebook screen, tick your Page and Instagram account and allow everything.</p>
+          <p className="btn-caption">{direct ? 'Choose Instagram on the next screen, pick your account to share, and allow everything.' : 'On the Facebook screen, tick your Page and Instagram account and allow everything.'}</p>
         </>
       }
     >

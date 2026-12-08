@@ -350,6 +350,8 @@ def auth_options():
         "instagram": instagram_sign_in_available(),
         "google": bool(s.google_client_id),
         "invite_only": s.signup != "open",
+        # With Unified Login the creator shares their Instagram account directly: no Facebook Page.
+        "page_needed": not s.meta_login_config_id,
     }
 
 
@@ -423,7 +425,7 @@ def meta_callback(
         log.warning("Meta login found no Instagram account (%s Facebook Pages shared)", pages)
         # No Page at all means none was ticked on Facebook's screen; a Page with no Instagram
         # account behind it means the two are not linked yet. The fix differs, so say which.
-        return _back("connect=nopage" if pages == 0 else "connect=noaccount")
+        return _back("connect=notshared" if pages is None else "connect=nopage" if pages == 0 else "connect=noaccount")
     except InstagramError:
         session.rollback()
         log.exception("Meta login failed")
