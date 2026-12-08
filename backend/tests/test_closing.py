@@ -203,3 +203,28 @@ def test_timing_groups_reels_by_when_they_went_out():
     assert parts["Evening"]["reels"] == 3 and parts["Evening"]["value"] > parts["Morning"]["value"]
     assert [g["label"] for g in out["often"]] == ["1 reel a week", "2 reels a week"] and out["often_link"] > 0
     assert out["enough"] is False and numbers._daypart(2) == "Night"
+
+
+def test_a_reel_the_creator_schedules_posts_once_at_its_time(session, fake_ig, cipher, tmp_path):
+    from datetime import UTC, datetime
+
+    from app.models import PlannedPost
+    from app.services import planner
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    now = datetime.now(UTC)
+    planned = PlannedPost(creator_id=creator.id, storage_path="clips/x/planned/a.mp4", caption="Hello", status="ready")
+    session.add(planned)
+    session.flush()
+
+    with pytest.raises(planner.PlanError, match="passed"):
+        planner.schedule(session, planned, now - timedelta(hours=2), now)
+    planner.schedule(session, planned, now + timedelta(hours=3), now)
+    assert planner.due(session, now) == []
+
+    later = now + timedelta(hours=3, minutes=1)
+    assert planner.due(session, later) == [planned]
+    store = LocalStorage(str(tmp_path))
+    post = planner.publish(session, planned, fake_ig, cipher, store, now=later, sleep=lambda s: None)
+    assert planned.status == "published" and (post.is_trial, post.variant_id, post.caption) == (False, None, "Hello")
+    assert planner.due(session, later) == []  # it never posts twice

@@ -37,6 +37,7 @@ from app.models import (
     HypothesisSource,
     HypothesisStatus,
     IgAccount,
+    PlannedPost,
     PlaybookEntry,
     Post,
     PublishAttempt,
@@ -57,6 +58,7 @@ from app.services import (
     moments,
     numbers,
     patterns,
+    planner,
     publisher,
     remix,
     themes,
@@ -400,6 +402,141 @@ def my_growth(creator: Creator = Depends(current_creator), session: Session = De
 def my_numbers(days: int = 30, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     """The dashboard: followers, the period's headline numbers, each reel, and what has worked."""
     return numbers.summary(session, creator, days)
+
+
+# --- Scheduling ordinary reels ----------------------------------------------------------------------
+
+
+class PlannedIn(BaseModel):
+    caption: str | None = Field(default=None, max_length=2200)
+    scheduled_for: datetime | None = None
+    unschedule: bool = False
+
+
+def _planned(session: Session, planned_id: uuid.UUID, creator: Creator) -> PlannedPost:
+    p = session.get(PlannedPost, planned_id)
+    if p is None or p.creator_id != creator.id:
+        raise HTTPException(404, "Not found.")
+    return p
+
+
+def _planned_out(session: Session, p: PlannedPost) -> dict:
+    post = session.get(Post, p.post_id) if p.post_id else None
+    return {
+        **_row(p, "id", "caption", "status", "scheduled_for", "duration_s", "notes", "created_at"),
+        "preview_url": get_storage().public_url(p.storage_path, ttl_s=3600) if p.status != "published" else None,
+        "permalink": post.permalink if post else None,
+        "problem": {
+            "token": "Your Instagram connection expired. Connect again, then pick a new time.",
+            "not connected": "Instagram wasn't connected. Connect it, then pick a new time.",
+        }.get(p.error or "", "Instagram wouldn't take it. Pick a new time to try again.")
+        if p.status == "failed"
+        else None,
+    }
+
+
+def _best_time(session: Session, creator: Creator) -> dict | None:
+    """When this creator's own reels have done best, as a suggestion for the time picker."""
+    out = numbers.summary(session, creator, 90).get("timing")
+    if not out:
+        return None
+    part = max(out["daypart"], key=lambda g: g["value"], default=None)
+    day = max(out["weekday"], key=lambda g: g["value"], default=None)
+    hour = {"Morning": 8, "Afternoon": 13, "Evening": 19, "Night": 22}.get(part["label"]) if part else None
+    if hour is None and day is None:
+        return None
+    return {"daypart": part and part["label"], "hour": hour, "weekday": day and day["label"], "enough": out["enough"]}
+
+
+@router.get("/me/planned")
+def my_planned(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    rows = session.scalars(
+        select(PlannedPost)
+        .where(PlannedPost.creator_id == creator.id, PlannedPost.status.notin_(["uploading", "cancelled"]))
+        .order_by(PlannedPost.scheduled_for.is_(None).desc(), PlannedPost.scheduled_for.desc())
+        .limit(40)
+    )
+    acct = session.scalar(
+        select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
+    )
+    return {
+        "timezone": acct.timezone if acct else "Europe/London",
+        "best_time": _best_time(session, creator),
+        "posts": [_planned_out(session, p) for p in rows],
+    }
+
+
+@router.post("/me/planned", status_code=201)
+def start_planned(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Begin uploading a finished reel to post later."""
+    key = f"clips/{creator.id}/planned/{uuid.uuid4()}.mp4"
+    p = PlannedPost(creator_id=creator.id, storage_path=key)
+    session.add(p)
+    session.commit()
+    return {"id": str(p.id), "upload_url": get_storage().upload_url(key, UPLOAD_LINK_TTL_S)}
+
+
+@router.post("/planned/{planned_id}/uploaded")
+def planned_uploaded(
+    planned_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    p = _planned(session, planned_id, creator)
+    storage = get_storage()
+    size = storage.size(p.storage_path)
+    if size is None:
+        raise HTTPException(400, "Upload not received.")
+    problems = ["That video is too large."] if size > MAX_CLIP_BYTES else []
+    if not problems:
+        try:
+            probe = render.probe(storage.source(p.storage_path))
+        except Exception:
+            problems = ["We couldn't read this video. Try exporting it again."]
+        else:
+            problems = render.clip_problems(probe, min_s=3.0)
+            p.duration_s, p.notes = probe.duration_s, render.clip_notes(probe)
+    if problems:
+        storage.delete(p.storage_path)
+        session.delete(p)
+        session.commit()
+        raise HTTPException(400, " ".join(problems))
+    p.status = "ready"
+    session.commit()
+    return _planned_out(session, p)
+
+
+@router.patch("/planned/{planned_id}")
+def edit_planned(
+    planned_id: uuid.UUID,
+    body: PlannedIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    p = _planned(session, planned_id, creator)
+    if p.status == "published":
+        raise HTTPException(400, "This reel has already been posted.")
+    if body.caption is not None:
+        p.caption = body.caption
+    try:
+        if body.unschedule:
+            planner.schedule(session, p, None)
+        elif body.scheduled_for is not None:
+            planner.schedule(session, p, body.scheduled_for)
+    except planner.PlanError as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    session.commit()
+    return _planned_out(session, p)
+
+
+@router.delete("/planned/{planned_id}", status_code=204)
+def delete_planned(
+    planned_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    p = _planned(session, planned_id, creator)
+    if p.status != "published":
+        get_storage().delete(p.storage_path)
+    session.delete(p)
+    session.commit()
 
 
 class RemixIn(BaseModel):

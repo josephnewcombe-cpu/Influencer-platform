@@ -498,6 +498,27 @@ class PlaybookEntry(Base):
     )
 
 
+class PlannedPost(Base):
+    """A reel the creator uploaded to post as an ordinary reel at a time they chose. Not part of a test."""
+
+    __tablename__ = "planned_post"
+
+    id: Mapped[uuid.UUID] = _uuid()
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"), index=True)
+    storage_path: Mapped[str] = mapped_column(Text)
+    caption: Mapped[str] = mapped_column(Text, default="", server_default="")
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    notes: Mapped[list] = mapped_column(JSONType, default=list)
+    # uploading, ready (not yet given a time), scheduled, published, failed, cancelled
+    status: Mapped[str] = mapped_column(String(16), default="uploading", server_default="uploading")
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    container_id: Mapped[str | None] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)
+    post_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("post.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+
+
 class Alert(Base):
     """Something the creator (and the team) must act on, e.g. a refused trial reel."""
 

@@ -63,6 +63,16 @@ def publish_due(timestamp: int) -> int:
         with unit_of_work() as s:
             if execute_attempt(s, s.get(PublishAttempt, attempt_id), ig, cipher, storage):
                 done += 1
+    # Reels the creator scheduled themselves.
+    from app.models import PlannedPost
+    from app.services import planner
+
+    with unit_of_work() as s:
+        planned_ids = [p.id for p in planner.due(s, now)]
+    for planned_id in planned_ids:
+        with unit_of_work() as s:
+            if planner.publish(s, s.get(PlannedPost, planned_id), ig, cipher, storage):
+                done += 1
     return done
 
 

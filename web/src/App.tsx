@@ -1362,6 +1362,10 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         <span>See all your numbers</span>
         {ARROW}
       </Link>
+      <Link to="/schedule" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
+        <span>Schedule a reel</span>
+        {ARROW}
+      </Link>
 
       {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first metric={metric} />}
 
@@ -2849,6 +2853,165 @@ function NumbersPage({ me }: { me: Me }) {
   )
 }
 
+// ---------- schedule an ordinary reel ----------
+
+type Planned = { id: string; caption: string; status: string; scheduled_for: string | null; duration_s: number | null; notes: string[]; preview_url: string | null; permalink: string | null; problem: string | null }
+type PlannedList = { timezone: string; best_time: null | { daypart: string | null; hour: number | null; weekday: string | null; enough: boolean }; posts: Planned[] }
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const pad = (n: number) => String(n).padStart(2, '0')
+const toInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+const whenText = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+// The next time the creator's best weekday and hour come round, at least an hour from now.
+function nextBest(best: NonNullable<PlannedList['best_time']>) {
+  const d = new Date()
+  d.setMinutes(0, 0, 0)
+  d.setHours(best.hour ?? 18)
+  const want = best.weekday ? WEEKDAY_NAMES.indexOf(best.weekday) : -1
+  for (let i = 0; i < 8; i++) {
+    if ((want < 0 || d.getDay() === want) && d.getTime() > Date.now() + 3600_000) return d
+    d.setDate(d.getDate() + 1)
+  }
+  return d
+}
+
+function PlannedCard({ p, best, reload }: { p: Planned; best: PlannedList['best_time']; reload: () => void }) {
+  const [caption, setCaption] = useState(p.caption)
+  const [when, setWhen] = useState(p.scheduled_for ? toInput(new Date(p.scheduled_for)) : '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const send = (body: object) => {
+    setBusy(true)
+    setError(null)
+    return api(`/planned/${p.id}`, { method: 'PATCH', body })
+      .then(reload, (e) => setError(e.message))
+      .finally(() => setBusy(false))
+  }
+  const remove = () => api(`/planned/${p.id}`, { method: 'DELETE' }).then(reload, (e) => setError(e.message))
+  if (p.status === 'published')
+    return (
+      <div className="scard">
+        <div className="stage-heading">
+          <span className="stage-name">{p.scheduled_for ? whenText(p.scheduled_for) : 'Posted'}</span>
+          <span className="tag tag-learn">Posted</span>
+        </div>
+        <p className="next-text">{p.caption || 'No caption'}</p>
+        {p.permalink && (
+          <a className="link-quiet" href={p.permalink} target="_blank" rel="noreferrer">
+            Open on Instagram
+          </a>
+        )}
+      </div>
+    )
+  const changed = caption !== p.caption || (when && (!p.scheduled_for || toInput(new Date(p.scheduled_for)) !== when))
+  const bestWords = best && [best.weekday, best.daypart?.toLowerCase()].filter(Boolean).join(' ')
+  return (
+    <div className={`scard ${p.status === 'failed' ? 'card-ideas' : ''}`}>
+      <div className="stage-heading">
+        <span className="stage-name">{p.status === 'scheduled' && p.scheduled_for ? whenText(p.scheduled_for) : p.status === 'failed' ? 'This one didn’t post' : 'Needs a time'}</span>
+        {p.status === 'scheduled' && <span className="tag tag-test">Scheduled</span>}
+      </div>
+      {p.problem && <p className="next-text">{p.problem}</p>}
+      <div className="version-edit">
+        {p.preview_url && <video src={mediaPath(p.preview_url)} muted playsInline controls preload="metadata" style={{ maxHeight: 320, objectFit: 'contain', background: '#111' }} />}
+        {p.notes.map((n) => (
+          <span key={n} className="clip-check-note">
+            {n}
+          </span>
+        ))}
+        <div className="field-group">
+          <label className="field-label" htmlFor={`pc-${p.id}`}>
+            Caption
+          </label>
+          <textarea id={`pc-${p.id}`} className="text-area" rows={3} maxLength={2200} value={caption} onChange={(e) => setCaption(e.target.value)} />
+        </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor={`pw-${p.id}`}>
+            When it goes out
+          </label>
+          <input id={`pw-${p.id}`} type="datetime-local" className="text-input" min={toInput(new Date())} value={when} onChange={(e) => setWhen(e.target.value)} />
+          {best && bestWords && (
+            <button type="button" className="link-quiet" onClick={() => setWhen(toInput(nextBest(best)))}>
+              Use your best time so far: {bestWords}
+              {best.enough ? '' : ' (an early hint)'}
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-pill-sm is-selected" disabled={busy || !when || !changed} onClick={() => send({ caption, scheduled_for: new Date(when).toISOString() })}>
+            {busy ? 'Saving…' : p.status === 'scheduled' ? 'Save changes' : 'Schedule it'}
+          </button>
+          {p.status === 'scheduled' && (
+            <button type="button" className="btn-pill-sm" disabled={busy} onClick={() => send({ unschedule: true })}>
+              Take off the schedule
+            </button>
+          )}
+          <button type="button" className="btn-pill-sm" disabled={busy} onClick={() => confirm('Remove this reel from the app? It won’t be posted.') && remove()}>
+            Remove
+          </button>
+        </div>
+        <ErrorText error={error} />
+      </div>
+    </div>
+  )
+}
+
+function SchedulePage() {
+  const { data, error, reload } = useLoad(() => api<PlannedList>('/me/planned'))
+  const [pct, setPct] = useState<number | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const pick = async (file: File) => {
+    setMsg(null)
+    try {
+      const { id, upload_url } = await api<{ id: string; upload_url: string }>('/me/planned', { method: 'POST' })
+      setPct(0)
+      await upload(upload_url, file, setPct, setWaiting)
+      await api(`/planned/${id}/uploaded`, { method: 'POST' })
+      reload()
+    } catch (e) {
+      setMsg((e as Error).message)
+    } finally {
+      setPct(null)
+      setWaiting(false)
+    }
+  }
+  const open = data?.posts.filter((p) => p.status !== 'published') ?? []
+  const done = data?.posts.filter((p) => p.status === 'published') ?? []
+  return (
+    <Flow back="/" title="Schedule a reel" sub="Add a finished reel and pick when it goes out. It posts as an ordinary reel, so your followers see it.">
+      <ErrorText error={error} />
+      <div className="scard">
+        <span className="card-label">Add a reel</span>
+        {pct !== null ? (
+          <div>
+            <div className="bar-track">
+              <div className="bar-fill is-winner" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="helper-note">{waiting ? 'Connection dropped. Picking up where it left off…' : `Uploading ${pct}%`}</p>
+          </div>
+        ) : (
+          <label className="btn-pill-outline">
+            <span>Choose a video</span>
+            {ARROW}
+            <input type="file" accept="video/*" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
+          </label>
+        )}
+        <p className="helper-note">Upright video, at least 3 seconds. Nothing posts until you give it a time.</p>
+        <ErrorText error={msg} />
+      </div>
+      {open.map((p) => (
+        <PlannedCard key={p.id} p={p} best={data!.best_time} reload={reload} />
+      ))}
+      {done.length > 0 && <span className="card-label" style={{ padding: '4px 4px 0' }}>Already posted</span>}
+      {done.map((p) => (
+        <PlannedCard key={p.id} p={p} best={null} reload={reload} />
+      ))}
+    </Flow>
+  )
+}
+
 // ---------- settings and privacy ----------
 
 function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
@@ -2973,7 +3136,7 @@ function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
 
 const PRIVACY: [string, string[]][] = [
   ['What we read from Instagram', ['Your reels and how each one did: reach, shares, saves and watch time.', 'The comments on your reels, to spot what your viewers ask for.', 'Your follower count, day by day.', 'Group counts of who follows and engages with you: age, gender, city and country. Never individual people.']],
-  ['What we post', ['Only versions you have looked at and approved, at the times shown on screen.', 'Test versions go out as trial reels, which Instagram shows to people who don’t follow you.', 'A winner is posted to your followers only when you tap the button.']],
+  ['What we post', ['Only versions you have looked at and approved, at the times shown on screen.', 'Test versions go out as trial reels, which Instagram shows to people who don’t follow you.', 'A winner is posted to your followers only when you tap the button.', 'A reel you schedule yourself is posted once, at the time you chose.']],
   ['What we keep', ['Your name, email address and the answers you gave when you set up.', 'The clips you upload and the versions we cut from them.', 'The results of your tests and what they taught us about your account.']],
   ['How we work it out', ['An AI model reads your captions, comments and videos to describe them and to suggest ideas.', 'The results themselves are counted from Instagram’s own numbers.']],
   ['Leaving', ['Disconnecting Instagram in Settings stops us reading or posting straight away.', 'Deleting your account in Settings removes your data and your videos from our systems.', 'Removing the app inside Instagram does the same as disconnecting.']],
@@ -3020,6 +3183,7 @@ function Root() {
         <Route path="/reels" element={<ReelsPage me={me} />} />
         <Route path="/ideas" element={<IdeasPage me={me} />} />
         <Route path="/numbers" element={<NumbersPage me={me} />} />
+        <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/settings" element={<SettingsPage me={me} reloadMe={loadMe} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
