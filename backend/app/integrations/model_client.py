@@ -32,7 +32,7 @@ PROMPT_VERSIONS = {
     "next_reels": "next-v1",
     "group_topics": "topics-v1",
     "voice_profile": "voice-v1",
-    "content_plan": "plan-v1",
+    "content_plan": "plan-v2",
 }
 
 

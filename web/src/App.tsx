@@ -2116,7 +2116,7 @@ function PlanPage() {
         </div>
         {p.ask && <p className="card-sub">End by asking: {p.ask}</p>}
         <p className="card-sub">
-          Written in your voice from your strongest captions{p.voice_used.length > 0 ? `, with this applied: ${p.voice_used.join('; ').toLowerCase()}` : ''}. Change anything that doesn’t sound like you, and fill in anything in [square brackets].
+          Written in your voice from your strongest captions{p.voice_used.length > 0 ? `, with this applied: ${p.voice_used.join('; ').toLowerCase()}` : ''}. It’s a draft: check every detail is true for you, fill in anything in [square brackets], and change whatever doesn’t sound like you.
         </p>
       </div>
       <div className="scard">
