@@ -177,6 +177,8 @@ class Creator(Base):
     mode: Mapped[Mode] = mapped_column(_enum(Mode), default=Mode.EXPLORE)
     onboarding: Mapped[dict] = mapped_column(JSONType, default=dict)
     follower_goal: Mapped[int | None] = mapped_column(Integer)
+    # When the creator confirmed they are 18 or over. The terms require it; sign-up asks once.
+    adult_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
 
     ig_accounts: Mapped[list[IgAccount]] = relationship(back_populates="creator")

@@ -367,9 +367,10 @@ function Choice(props: { on: boolean; onClick: () => void; head: string; hint?: 
   )
 }
 
-function Profile({ onDone }: { onDone: () => void }) {
+function Profile({ onDone, initialName }: { onDone: () => void; initialName?: string | null }) {
   const [started, setStarted] = useState(false)
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName ?? '')
+  const [adult, setAdult] = useState(false)
   const [goal, setGoal] = useState<'grow' | 'sell' | 'brand'>('grow')
   const [error, setError] = useState<string | null>(null)
   if (!started) return <Welcome onStart={() => setStarted(true)} />
@@ -379,8 +380,8 @@ function Profile({ onDone }: { onDone: () => void }) {
       title="First, a bit about you"
       footer={
         <SetupButton
-          disabled={name.trim().length < 1}
-          onClick={() => api('/me', { method: 'PATCH', body: { display_name: name, goal } }).then(onDone, (e) => setError(e.message))}
+          disabled={name.trim().length < 1 || !adult}
+          onClick={() => api('/me', { method: 'PATCH', body: { display_name: name, goal, adult } }).then(onDone, (e) => setError(e.message))}
         >
           Next
         </SetupButton>
@@ -402,6 +403,18 @@ function Profile({ onDone }: { onDone: () => void }) {
           ))}
         </div>
         <p className="helper-note">You can change this later.</p>
+      </div>
+      <div className="scard">
+        <div className="choice-list">
+          <Choice multi on={adult} onClick={() => setAdult(!adult)} head="I am 18 or over" hint="The app is for adults only." />
+        </div>
+        <p className="helper-note">
+          See{' '}
+          <Link className="underline" to="/privacy">
+            what we read, post and keep
+          </Link>
+          .
+        </p>
       </div>
       <ErrorText error={error} />
     </SetupShell>
@@ -2909,8 +2922,9 @@ const PRIVACY: [string, string[]][] = [
   ['What we read from Instagram', ['Your reels and how each one did: reach, shares, saves and watch time.', 'The comments on your reels, to spot what your viewers ask for.', 'Your follower count, day by day.', 'Group counts of who follows and engages with you: age, gender, city and country. Never individual people.']],
   ['What we post', ['Only versions you have looked at and approved, at the times shown on screen.', 'Test versions go out as trial reels, which Instagram shows to people who don’t follow you.', 'A winner is posted to your followers only when you tap the button.']],
   ['What we keep', ['Your name, email address and the answers you gave when you set up.', 'The clips you upload and the versions we cut from them.', 'The results of your tests and what they taught us about your account.']],
-  ['How we work it out', ['An AI model reads your captions, comments and videos to describe them and to suggest ideas.', 'The results themselves are counted from Instagram’s own numbers.']],
-  ['Leaving', ['Disconnecting Instagram in Settings stops us reading or posting straight away.', 'Deleting your account in Settings removes your data and your videos from our systems.', 'Removing the app inside Instagram does the same as disconnecting.']],
+  ['How we work it out', ['An AI model reads your captions, comments and videos to describe them and to suggest ideas.', 'The results themselves are counted from Instagram’s own numbers.', 'We never keep the names of the people who comment, and never send them to the AI.']],
+  ['Who else handles it', ['Google Cloud runs the app and stores your data and videos in London.', 'Google’s Gemini AI reads captions, comments and videos for us. It does not train on them, and may process them outside the UK.', 'Brevo sends our emails, so it sees your email address.', 'Meta, through Instagram’s official API.']],
+  ['Leaving', ['Disconnecting Instagram in Settings stops us reading or posting straight away.', 'Removing the app inside Instagram does the same as disconnecting.', 'Deleting your account in Settings removes your data and your videos from our systems at once. Backup copies are gone within 7 days.', 'Asking Meta to delete your data from inside Instagram or Facebook does the same as deleting your account.']],
 ]
 
 function PrivacyPage() {
@@ -2944,7 +2958,8 @@ function Root() {
   const signedIn = () => {
     if (me === null) return null
     if (me === 'none') return <SignIn />
-    if (!me.display_name) return <Profile onDone={loadMe} />
+    // Everyone confirms they are 18 or over once, including people who joined before it was asked.
+    if (!me.display_name || !me.adult_confirmed) return <Profile onDone={loadMe} initialName={me.display_name} />
     // Instagram before the questions: it is the step most likely to need fixing, so find out early.
     if (!me.instagram) return <Connect />
     if (!me.onboarding?.viewer) return <Onboarding name={me.display_name} me={me} onDone={loadMe} />
