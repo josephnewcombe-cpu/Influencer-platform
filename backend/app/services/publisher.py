@@ -12,6 +12,7 @@ Policy from the API findings:
 from __future__ import annotations
 
 import time as _time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -300,10 +301,17 @@ def winner_attempt(session: Session, test: Test) -> PublishAttempt | None:
     )
 
 
-def post_winner(session: Session, test: Test, now: datetime | None = None) -> PublishAttempt:
-    """The creator's tap: post the winning version as an ordinary reel, so followers see it."""
+def post_winner(
+    session: Session, test: Test, now: datetime | None = None, variant_id: uuid.UUID | None = None
+) -> PublishAttempt:
+    """The creator's tap: post the winning version as an ordinary reel, so followers see it.
+
+    With no clear winner the creator may still pick the best version of a finished test to post."""
     now = now or datetime.now(UTC)
     variant = winner_variant(session, test)
+    if variant is None and variant_id is not None and test.status is TestStatus.READ:
+        picked = session.get(Variant, variant_id)
+        variant = picked if picked is not None and picked.test_id == test.id else None
     if variant is None:
         raise ScheduleError("This test has no winner to post yet.")
     if not variant.render_path:

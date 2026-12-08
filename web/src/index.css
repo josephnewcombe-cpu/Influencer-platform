@@ -1128,3 +1128,22 @@ label.btn-pill-outline { box-sizing: border-box; }
 @keyframes win-pop { from { transform: translateY(8px) scale(.97); } to { transform: none; } }
 @keyframes win-star { 0% { transform: scale(.4) rotate(-40deg); } 60% { transform: scale(1.35) rotate(8deg); } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .card-win, .card-win .tag-best svg { animation: none; } }
+
+/* Weekly rhythm, waits, filming help and settings: built from the same cards, rules and type. */
+.top-bar { align-items: flex-start; justify-content: space-between; }
+.week-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.week-head .tag { margin-top: 0; }
+.goal-row { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.goal-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 18px; color: var(--muted-strong); }
+.goal-line strong { color: var(--ink); font-weight: 600; }
+.goal-note { font-size: 13px; line-height: 17px; color: var(--muted); }
+.wait-list { display: flex; flex-direction: column; margin-top: 4px; }
+.wait-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 0; border-top: 1px solid var(--rule); font-family: inherit; font-size: 15px; line-height: 20px; color: var(--ink); text-align: left; text-decoration: none; background: none; width: 100%; }
+.wait-item:first-child { border-top: 0; }
+button.wait-item, a.wait-item { cursor: pointer; }
+.wait-item svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--muted-light); }
+.wait-item.is-tip { color: var(--muted-strong); }
+.wait-item.is-tip strong { color: var(--ink); font-weight: 600; }
+.clip-check { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.clip-check-ok { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; line-height: 18px; color: var(--tag-learn-ink); font-weight: 500; }
+.clip-check-note { font-size: 14px; line-height: 19px; color: var(--accent-count); }

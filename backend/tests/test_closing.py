@@ -100,3 +100,30 @@ def test_good_news_is_said_once_and_emailed_at_most_daily(session, fake_ig, ciph
     # Nothing is said twice.
     assert moments.scan(session, creator, now) == []
     assert len(session.scalars(select(Alert).where(Alert.kind == "win")).all()) == 4
+
+
+def test_week_names_one_thing_and_a_goal(session, fake_ig, cipher, tmp_path):
+    from app.api.routes import my_week
+    from app.domain.render import ProbeResult, clip_notes
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    week = my_week(creator, session)
+    assert week["one_thing"]["title"] == "Line up your next idea"
+    assert week["goal"]["target"] > week["goal"]["now"] and week["goal"]["chosen"] is False
+
+    creator.follower_goal = 5000
+    collector.run_collector(session, fake_ig, cipher, now=when + timedelta(hours=73))
+    autopilot.read_finished_tests(session, MODEL)
+    week = my_week(creator, session)
+    assert week["one_thing"]["title"] == "Post your winner" and week["one_thing"]["to"] == f"/tests/{test.id}"
+    assert (week["goal"]["target"], week["goal"]["chosen"]) == (5000, True)
+
+    # With no winner called, the creator can still post the version they pick from a finished test.
+    session.scalar(select(Verdict)).call = VerdictCall.KEEP_TESTING
+    with pytest.raises(publisher.ScheduleError):
+        publisher.post_winner(session, test)
+    pick = posts[0].variant_id
+    assert publisher.post_winner(session, test, variant_id=pick).variant_id == pick
+
+    quiet = ProbeResult(duration_s=2, width=540, height=960, fps=30, has_audio=False, raw={})
+    assert len(clip_notes(quiet)) == 3

@@ -92,6 +92,7 @@ export type Me = {
   goal: 'grow' | 'sell' | 'brand'
   mode: 'explore' | 'stretch'
   onboarding: Record<string, string>
+  follower_goal: number | null
   instagram: null | { username: string; followers_count: number | null; trial_eligible: string; trial_min_followers: number }
 }
 export type Concept = { id: string; idea: string; status: string; test_status?: string | null }
@@ -100,7 +101,7 @@ export type Slot = {
   kind: string
   position: number
   instruction: string
-  clip: null | { id: string; status: string; reject_reason: string | null }
+  clip: null | { id: string; status: string; reject_reason: string | null; looks?: string | null; notes?: string[] }
 }
 export type Brief = { id: string; concept_id: string; format: string; mode: string; hooks: string[]; slots: Slot[] }
 export type Variant = {

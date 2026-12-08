@@ -176,6 +176,7 @@ class Creator(Base):
     goal: Mapped[Goal] = mapped_column(_enum(Goal), default=Goal.GROW)
     mode: Mapped[Mode] = mapped_column(_enum(Mode), default=Mode.EXPLORE)
     onboarding: Mapped[dict] = mapped_column(JSONType, default=dict)
+    follower_goal: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created()
 
     ig_accounts: Mapped[list[IgAccount]] = relationship(back_populates="creator")

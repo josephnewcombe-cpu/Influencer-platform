@@ -107,6 +107,7 @@ class CreatorIn(BaseModel):
 class ProfileIn(BaseModel):
     display_name: str | None = Field(default=None, max_length=200)
     goal: Goal | None = None
+    follower_goal: int | None = Field(default=None, ge=0, le=100_000_000)  # 0 clears it
 
 
 class InviteIn(BaseModel):
@@ -191,7 +192,7 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
         select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
     )
     return {
-        **_row(creator, "id", "email", "display_name", "goal", "mode", "onboarding"),
+        **_row(creator, "id", "email", "display_name", "goal", "mode", "onboarding", "follower_goal"),
         "reviewer": is_reviewer(creator),
         "instagram": None
         if acct is None
@@ -217,8 +218,20 @@ def update_me(body: ProfileIn, creator: Creator = Depends(current_creator), sess
         creator.display_name = body.display_name.strip() or None
     if body.goal is not None:
         creator.goal = body.goal
+    if body.follower_goal is not None:
+        creator.follower_goal = body.follower_goal or None
     session.commit()
-    return _row(creator, "id", "display_name", "goal")
+    return _row(creator, "id", "display_name", "goal", "follower_goal")
+
+
+@router.post("/me/instagram/disconnect", status_code=204)
+def disconnect_instagram(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Stop using Instagram for this account. Nothing is deleted; connecting again picks up where it left off."""
+    for acct in session.scalars(
+        select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
+    ):
+        acct.token_ciphertext, acct.token_expires_at, acct.disconnected_at = None, None, datetime.now(UTC)
+    session.commit()
 
 
 @router.put("/me/onboarding")
@@ -541,6 +554,122 @@ def my_ideas(creator: Creator = Depends(current_creator), session: Session = Dep
     return [{**_row(c, "id", "idea", "status"), **_idea_stage(session, c, now)} for c in rows]
 
 
+def _clip_out(clip: Clip) -> dict:
+    probe = clip.probe or {}
+    looks = None
+    if clip.status is ClipStatus.READY and clip.duration_s:
+        sound = "sound on" if probe.get("has_audio") else "no sound"
+        looks = f"Upright, {clip.duration_s:.0f} seconds, {sound}."
+    return {
+        **_row(clip, "id", "status", "reject_reason", "duration_s"),
+        "looks": looks,
+        "notes": probe.get("notes", []) if clip.status is ClipStatus.READY else [],
+    }
+
+
+def _one_thing(session: Session, creator: Creator, now: datetime) -> dict:
+    """The single most useful thing to do this week, picked from where the creator's ideas have got to."""
+    rows = list(
+        session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at.desc()))
+    )
+    ideas = [(c, _idea_stage(session, c, now)) for c in rows]
+
+    def first(test):
+        return next(((c, s) for c, s in ideas if test(c, s)), None)
+
+    if hit := first(lambda c, s: s["note"].startswith("Paused")):
+        return {
+            "title": "Get your test moving again",
+            "body": f"“{hit[0].idea}” is paused and needs you.",
+            "button": "Open the test",
+            "to": hit[1]["to"],
+        }
+    for c, s in ideas:
+        if s["stage"] != "finished" or s["note"] != "Winner found":
+            continue
+        test = session.scalar(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at.desc()))
+        if test and publisher.winner_variant(session, test) and publisher.winner_attempt(session, test) is None:
+            return {
+                "title": "Post your winner",
+                "body": f"“{c.idea}” has a winning version. Show it to your followers.",
+                "button": "See the winner",
+                "to": s["to"],
+            }
+    if hit := first(lambda c, s: s["stage"] == "ready_to_post"):
+        return {
+            "title": "Check your versions and schedule them",
+            "body": f"“{hit[0].idea}” is cut and waiting for your OK.",
+            "button": "Check the versions",
+            "to": hit[1]["to"],
+        }
+    if hit := first(lambda c, s: s["stage"] == "needs_filming" and s["note"] == "Brief ready"):
+        return {
+            "title": "Film one clip",
+            "body": f"Your brief for “{hit[0].idea}” is ready. One take is enough.",
+            "button": "Open the brief",
+            "to": hit[1]["to"],
+        }
+    if hit := first(lambda c, s: s["stage"] == "needs_filming"):
+        return {
+            "title": "Get your filming brief",
+            "body": f"Start with “{hit[0].idea}”. It takes a minute.",
+            "button": "Get the brief",
+            "to": hit[1]["to"],
+        }
+    if hit := first(lambda c, s: s["stage"] == "testing"):
+        return {
+            "title": "Line up your next idea",
+            "body": f"“{hit[0].idea}” is running ({hit[1]['note'].lower()}). "
+            "Have the next one ready for when it finishes.",
+            "button": "See your ideas",
+            "to": "/ideas",
+        }
+    return {
+        "title": "Pick one idea to test",
+        "body": "One idea a week is the habit that grows an account.",
+        "button": "See your ideas",
+        "to": "/ideas",
+    }
+
+
+@router.get("/me/week")
+def my_week(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """This week's one thing, the follower goal, and how many weeks in a row a test has gone out."""
+    now = datetime.now(UTC)
+    accts = list(
+        session.scalars(
+            select(IgAccount).where(IgAccount.creator_id == creator.id, IgAccount.disconnected_at.is_(None))
+        )
+    )
+    ids = [a.id for a in accts]
+    followers = sum(a.followers_count or 0 for a in accts)
+    week = session.scalar(
+        select(func.sum(FollowerDay.gained)).where(
+            FollowerDay.ig_account_id.in_(ids), FollowerDay.day > (now - timedelta(days=7)).date()
+        )
+    )
+    target = creator.follower_goal or next((m for m in moments.MILESTONES if m > followers), None)
+    goal = None
+    if target:
+        to_go = max(target - followers, 0)
+        goal = {
+            "target": target,
+            "now": followers,
+            "to_go": to_go,
+            "gained_week": week,
+            "chosen": creator.follower_goal is not None,
+            "weeks_left": None if not week or week <= 0 or to_go == 0 else -(-to_go // week),
+        }
+    posted = session.scalars(
+        select(Post.published_at).where(Post.ig_account_id.in_(ids), Post.variant_id.is_not(None))
+    ).all()
+    weeks = {(now.date() - p.date()).days // 7 for p in posted}
+    streak, i = 0, 0 if 0 in weeks else 1  # this week not posted yet does not break the run
+    while i in weeks:
+        streak, i = streak + 1, i + 1
+    return {"one_thing": _one_thing(session, creator, now), "goal": goal, "weeks_running": streak}
+
+
 @router.get("/concepts/{concept_id}")
 def get_concept(
     concept_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
@@ -563,7 +692,7 @@ def _brief_out(session: Session, brief: Brief) -> dict:
         out["slots"].append(
             {
                 **_row(s, "id", "kind", "position", "instruction"),
-                "clip": None if clip is None else _row(clip, "id", "status", "reject_reason"),
+                "clip": None if clip is None else _clip_out(clip),
             }
         )
     return out
@@ -693,11 +822,17 @@ def complete_clip(
     else:
         problems = render.clip_problems(p)
         clip.duration_s = p.duration_s
-        clip.probe = {"width": p.width, "height": p.height, "fps": p.fps, "has_audio": p.has_audio}
+        clip.probe = {
+            "width": p.width,
+            "height": p.height,
+            "fps": p.fps,
+            "has_audio": p.has_audio,
+            "notes": render.clip_notes(p),
+        }
         clip.status = ClipStatus.REJECTED if problems else ClipStatus.READY
         clip.reject_reason = " ".join(problems) or None
     session.commit()
-    return _row(clip, "id", "status", "reject_reason", "duration_s")
+    return _clip_out(clip)
 
 
 # --- Tests, variants, schedule -------------------------------------------------------------------
@@ -946,12 +1081,15 @@ def drop_variant(
 
 @router.post("/tests/{test_id}/post-winner")
 def post_winner(
-    test_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+    test_id: uuid.UUID,
+    variant_id: uuid.UUID | None = None,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
 ):
     """Post the winning version as an ordinary reel, so the creator's followers see it."""
     test = _owned(session, Test, test_id, creator)
     try:
-        publisher.post_winner(session, test)
+        publisher.post_winner(session, test, variant_id=variant_id)
     except publisher.ScheduleError as exc:
         session.rollback()
         raise HTTPException(400, str(exc)) from exc

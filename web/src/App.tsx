@@ -1166,6 +1166,76 @@ function TrialNote({ me }: { me: Me }) {
 }
 
 type Win = { id: string; title: string; body: string; path: string }
+type Week = {
+  one_thing: { title: string; body: string; button: string; to: string }
+  goal: null | { target: number; now: number; to_go: number; gained_week: number | null; chosen: boolean; weeks_left: number | null }
+  weeks_running: number
+}
+
+// The weekly rhythm: one thing to do, and how far the follower goal is.
+function WeekCard({ week }: { week: Week }) {
+  const g = week.goal
+  const t = week.one_thing
+  const parts = g
+    ? [
+        g.to_go === 0 ? 'Goal reached. Time to set a bigger one.' : `${g.to_go.toLocaleString()} to go`,
+        g.gained_week != null && g.gained_week > 0 ? `+${g.gained_week.toLocaleString()} in the last 7 days` : null,
+        g.weeks_left ? `about ${g.weeks_left} ${g.weeks_left === 1 ? 'week' : 'weeks'} at this pace` : null,
+      ].filter(Boolean)
+    : []
+  return (
+    <section className="jcard card-highlight" aria-label="This week">
+      <div className="week-head">
+        <span className="card-label">This week’s one thing</span>
+        {week.weeks_running > 1 && <span className="tag tag-best">{week.weeks_running} weeks running</span>}
+      </div>
+      <h2 className="card-title" style={{ fontSize: 22, lineHeight: '28px' }}>
+        {t.title}
+      </h2>
+      <p className="card-sub">{t.body}</p>
+      <Link to={t.to} className="btn-pill-dark">
+        <span>{t.button}</span>
+        {ARROW}
+      </Link>
+      {g && (
+        <div className="goal-row">
+          <div className="goal-line">
+            <span>
+              <strong>{g.now.toLocaleString()}</strong> of {g.target.toLocaleString()} followers
+            </span>
+            <Link to="/settings" className="link-quiet">
+              {g.chosen ? 'Change goal' : 'Set your own goal'}
+            </Link>
+          </div>
+          <div className="bar-track">
+            <div className="bar-fill is-winner" style={{ width: `${Math.min(100, Math.max(2, (g.now / g.target) * 100))}%` }} />
+          </div>
+          <span className="goal-note">{parts.join(' · ')}</span>
+        </div>
+      )}
+    </section>
+  )
+}
+
+// Something worth doing while we are busy, so a wait is never a dead end.
+function WaitList({ items }: { items: { text: string; to?: string }[] }) {
+  return (
+    <div className="wait-list">
+      {items.map((i) =>
+        i.to ? (
+          <Link key={i.text} to={i.to} className="wait-item">
+            <span>{i.text}</span>
+            {ARROW}
+          </Link>
+        ) : (
+          <div key={i.text} className="wait-item">
+            <span>{i.text}</span>
+          </div>
+        ),
+      )}
+    </div>
+  )
+}
 
 function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
@@ -1174,6 +1244,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const wins = useLoad(() => api<Win[]>('/me/wins'))
+  const week = useLoad(() => api<Week>('/me/week'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
@@ -1206,7 +1277,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     ) : (
       <span className="tag tag-test">Test</span>
     )
-  const needsYou = (concepts.data ?? []).filter((c) => c.stage === 'ready_to_post' || c.note.startsWith('Paused'))
+  const needsYou = (concepts.data ?? []).filter((c) => (c.stage === 'ready_to_post' || c.note.startsWith('Paused')) && c.to !== week.data?.one_thing.to)
   const [lead, ...moreThemes] = themes.data ?? []
   const addIdea = (text: string) => api<Concept>('/concepts', { body: { idea: text } }).then((c) => nav(`/concepts/${c.id}`))
 
@@ -1217,6 +1288,9 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           <h1 className="greeting-title">{me.display_name ? `Hi ${me.display_name}` : 'Your tests'}</h1>
           <span className="greeting-handle">@{me.instagram?.username}</span>
         </div>
+        <Link to="/settings" className="btn-pill-sm">
+          Settings
+        </Link>
       </header>
 
       <TrialNote me={me} />
@@ -1243,6 +1317,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </div>
         </section>
       ))}
+      {week.data && <WeekCard week={week.data} />}
       {needsYou.map((c) => (
         <Link key={c.id} to={c.to} className="jcard card-highlight" style={{ textDecoration: 'none' }}>
           <span className="card-label">Waiting for you</span>
@@ -1290,7 +1365,21 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         <span className="card-label">What works for you</span>
         <LearnTag />
         {!audit.data && <p className="card-sub">Loading…</p>}
-        {audit.data?.status === 'waiting' && <p className="card-sub">{audit.data.message}</p>}
+        {audit.data?.status === 'waiting' && (
+          <>
+            <p className="card-sub">{audit.data.message}</p>
+            <span className="card-label" style={{ marginTop: 16 }}>
+              While you wait
+            </span>
+            <WaitList
+              items={[
+                { text: 'Jot down an idea you want to test, in the box below' },
+                { text: 'Look back through your reels', to: '/reels' },
+                { text: 'Set the follower number you’re aiming for', to: '/settings' },
+              ]}
+            />
+          </>
+        )}
         {audit.data?.status === 'ready' && (
           <>
             <div className="finding-list">
@@ -1466,18 +1555,14 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       <footer className="space-y-2 pt-4 text-center" style={{ fontSize: 13, lineHeight: '17px', color: 'var(--muted)' }}>
         {me.email && <p>Signed in as {me.email}</p>}
         <p className="space-x-4">
+          <Link className="underline" to="/settings">
+            Settings
+          </Link>
+          <Link className="underline" to="/privacy">
+            Privacy
+          </Link>
           <button className="underline" onClick={() => api('/auth/logout', { method: 'POST' }).then(reloadMe)}>
             Sign out
-          </button>
-          <button
-            className="underline"
-            onClick={async () => {
-              if (!confirm('Delete your account and all your data? This cannot be undone.')) return
-              await api('/me', { method: 'DELETE' })
-              reloadMe()
-            }}
-          >
-            Delete my data
           </button>
         </p>
       </footer>
@@ -1604,6 +1689,19 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
       </div>
       <p className="next-text">{slot.instruction}</p>
       {status === 'rejected' && <p className="mt-2 text-sm text-red-700">{slot.clip?.reject_reason}</p>}
+      {status === 'ready' && slot.clip?.looks && (
+        <div className="clip-check">
+          <span className="clip-check-ok">
+            <Line width="14" height="14">{CHECK}</Line>
+            {slot.clip.notes?.length ? slot.clip.looks : `Looks good. ${slot.clip.looks}`}
+          </span>
+          {slot.clip.notes?.map((n) => (
+            <span key={n} className="clip-check-note">
+              {n}
+            </span>
+          ))}
+        </div>
+      )}
       <div style={{ marginTop: 14 }}>
         {pct !== null ? (
           <div>
@@ -1624,6 +1722,14 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
     </div>
   )
 }
+
+const FILM_TIPS = [
+  ['Hold your phone upright.', 'Reels are tall, and a sideways clip can’t be used.'],
+  ['Face a window.', 'Light on your face beats any filter.'],
+  ['Start already talking.', 'No hello and no pause. The first second decides who stays.'],
+  ['Leave the top third clear.', 'That’s where we put the opening line.'],
+  ['One take is enough.', 'Keep to the length in the brief. We cut the versions for you.'],
+]
 
 function BriefPage() {
   const { id } = useParams()
@@ -1647,6 +1753,20 @@ function BriefPage() {
             ))}
           </div>
           <p className="helper-note">You don't need to say these. We put them on the video.</p>
+        </div>
+      )}
+      {data && !filmed && (
+        <div className="scard">
+          <span className="card-label">Before you film</span>
+          <div className="wait-list">
+            {FILM_TIPS.map(([head, hint]) => (
+              <div key={head} className="wait-item is-tip">
+                <span>
+                  <strong>{head}</strong> {hint}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {data?.slots.map((s) => <SlotCard key={s.id} slot={s} onChange={reload} />)}
@@ -1928,6 +2048,18 @@ function Running({ test, reload, back }: { test: TestT; reload: () => void; back
             : `${live} of ${test.variants.length} are live. We read each one three days after it posts, then email you the answer.`}
         </p>
       </div>
+      {test.status !== 'paused' && (
+        <div className="scard">
+          <span className="card-label">While this runs</span>
+          <WaitList
+            items={[
+              { text: 'Line up your next idea, so it’s ready when this finishes', to: '/ideas' },
+              { text: 'See which of your past reels did best', to: '/reels' },
+              { text: 'Leave the trial reels as they are. Editing or deleting one spoils the comparison' },
+            ]}
+          />
+        </div>
+      )}
       <div className="scard">
         <span className="card-label">Each version</span>
         <div className="result-list">
@@ -1972,6 +2104,26 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
   const isWinner = (v: Variant) => won && v.id === verdict.winner_variant_id
   const posted = test.winner_post
   const winnerValue = measured.find(isWinner)?.result?.value ?? null
+  // No winner called: say what the numbers do tell them, and what to spend the next test on.
+  const best = won ? null : (measured[0] ?? null)
+  const bestVal = best?.result?.value ?? null
+  const per = (v: number) => (v * 1000).toFixed(1)
+  const beatUsual = bestVal != null && test.usual != null && bestVal >= test.usual
+  const takeaway =
+    bestVal == null
+      ? null
+      : beatUsual
+        ? {
+            title: 'The idea works. The opening didn’t decide it.',
+            body: `Your best version got ${per(bestVal)} ${word} per 1,000 people reached, against your usual ${per(test.usual!)}. No version pulled clear enough to call a winner, so the idea itself is doing the work.`,
+          }
+        : test.usual != null
+          ? {
+              title: 'This one didn’t beat your usual',
+              body: `The best version got ${per(bestVal)} ${word} per 1,000 people reached, against your usual ${per(test.usual)}. A different opening won’t rescue it, so the next test is better spent on a different idea.`,
+            }
+          : { title: 'Too close to call', body: `The best version got ${per(bestVal)} ${word} per 1,000 people reached, and the others were close behind. A bigger difference between openings gives a clearer answer.` }
+  const canPost = won || beatUsual
   return (
     <Flow
       back={back}
@@ -1989,12 +2141,12 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
     >
       <div className="scard card-highlight">
         <span className="card-label">Verdict</span>
-        <h2 className="card-title">{won && verdict.winner_hook ? `Winner: “${verdict.winner_hook}”` : CALL_TITLE[verdict.call] ?? verdict.call}</h2>
+        <h2 className="card-title">{won && verdict.winner_hook ? `Winner: “${verdict.winner_hook}”` : (takeaway?.title ?? CALL_TITLE[verdict.call] ?? verdict.call)}</h2>
         <p className="card-sub">
           {won && winnerValue != null
             ? `It got ${(winnerValue * 1000).toFixed(1)} ${word} per 1,000 people reached${test.usual != null ? `, against your usual ${(test.usual * 1000).toFixed(1)}` : ''}.`
-            : (verdict.explanation ?? verdict.next_step)}{' '}
-          {SURE[verdict.confidence]}
+            : (takeaway?.body ?? verdict.explanation ?? verdict.next_step)}{' '}
+          {won && SURE[verdict.confidence]}
         </p>
         {!!test.followers_gained && test.followers_gained > 0 && (
           <div className="verdict-followers">
@@ -2042,6 +2194,7 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
                 <div className="result-head">
                   <span className="result-hook">“{v.recipe.hook_text}”</span>
                   {isWinner(v) && <span className="tag tag-learn">Winner</span>}
+                  {best?.id === v.id && <span className="tag tag-test">Best of these</span>}
                 </div>
                 <div className="result-metrics">
                   <div className="metric-cell">
@@ -2085,11 +2238,11 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
       )}
 
       <div className="action-area">
-        {won && posted?.status === 'published' && (
+        {canPost && posted?.status === 'published' && (
           <div className="trust-banner">
             <Line>{SHIELD}</Line>
             <span>
-              The winner is posted to your followers.{' '}
+              {won ? 'The winner' : 'Your best version'} is posted to your followers.{' '}
               {posted.permalink && (
                 <a className="underline" href={posted.permalink} target="_blank" rel="noreferrer">
                   Open on Instagram
@@ -2098,7 +2251,7 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
             </span>
           </div>
         )}
-        {won && posted?.status !== 'published' && (
+        {canPost && posted?.status !== 'published' && (
           <>
             <button
               type="button"
@@ -2107,12 +2260,12 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
               onClick={() => {
                 setBusy(true)
                 setMsg(null)
-                api<TestT>(`/tests/${test.id}/post-winner`, { method: 'POST' })
+                api<TestT>(`/tests/${test.id}/post-winner${best ? `?variant_id=${best.id}` : ''}`, { method: 'POST' })
                   .then(setTest, (e) => setMsg(e.message))
                   .finally(() => setBusy(false))
               }}
             >
-              <span>{posted && posted.status !== 'failed' ? 'Posting to your followers…' : posted ? 'Try posting the winner again' : 'Post the winner to your followers'}</span>
+              <span>{posted && posted.status !== 'failed' ? 'Posting to your followers…' : posted ? 'Try posting it again' : won ? 'Post the winner to your followers' : 'Post the best version to your followers'}</span>
               {ARROW}
             </button>
             <p className="btn-caption">
@@ -2120,12 +2273,157 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
             </p>
           </>
         )}
+        {!won && !beatUsual && (
+          <button type="button" className="btn-pill-dark is-wide" onClick={() => nav('/ideas')}>
+            <span>Pick a different idea</span>
+            {ARROW}
+          </button>
+        )}
         <button type="button" className="btn-pill-outline" onClick={() => nav(back)}>
-          <span>{won ? 'Test another opening on this' : 'Run another round on this idea'}</span>
+          <span>{won ? 'Test another opening on this' : beatUsual ? 'Test a bigger difference on this idea' : 'Run another round on this idea'}</span>
           {ARROW}
         </button>
         <ErrorText error={msg} />
       </div>
+    </Flow>
+  )
+}
+
+// ---------- settings and privacy ----------
+
+function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
+  const [name, setName] = useState(me.display_name ?? '')
+  const [goal, setGoal] = useState(me.goal)
+  const [target, setTarget] = useState(me.follower_goal ? String(me.follower_goal) : '')
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const number = Number(target.replace(/[^0-9]/g, '')) || 0
+  const followers = me.instagram?.followers_count ?? 0
+  const save = () => {
+    setError(null)
+    api('/me', { method: 'PATCH', body: { display_name: name, goal, follower_goal: number } }).then(
+      () => {
+        setSaved(true)
+        reloadMe()
+      },
+      (e) => setError(e.message),
+    )
+  }
+  return (
+    <Flow back="/" title="Settings">
+      <div className="scard">
+        <div className="field-group">
+          <label className="field-label" htmlFor="set-name">
+            Your first name
+          </label>
+          <input id="set-name" className="text-input" value={name} onChange={(e) => (setName(e.target.value), setSaved(false))} />
+        </div>
+      </div>
+      <div className="scard">
+        <span className="field-label">What do you want most from Instagram right now?</span>
+        <div className="choice-list" role="radiogroup" aria-label="What do you want most from Instagram right now?">
+          {GOALS.map(([g, head, hint]) => (
+            <Choice key={g} on={goal === g} onClick={() => (setGoal(g), setSaved(false))} head={head} hint={hint} />
+          ))}
+        </div>
+        <p className="helper-note">Changing this changes how new tests are judged. Finished tests keep their results.</p>
+      </div>
+      <div className="scard">
+        <div className="field-group">
+          <label className="field-label" htmlFor="set-goal">
+            The follower number you’re aiming for
+          </label>
+          <input id="set-goal" className="text-input" inputMode="numeric" placeholder="For example 2,000" value={target} onChange={(e) => (setTarget(e.target.value), setSaved(false))} />
+        </div>
+        <p className="helper-note">
+          {number > 0 && number <= followers
+            ? `You’re already at ${followers.toLocaleString()}. Pick a number above that.`
+            : `You’re at ${followers.toLocaleString()} today. Leave this empty and we’ll aim for the next round number.`}
+        </p>
+      </div>
+      <div className="action-area">
+        <button type="button" className="btn-pill-dark is-wide" disabled={name.trim().length < 1 || (number > 0 && number <= followers)} onClick={save}>
+          <span>{saved ? 'Saved' : 'Save'}</span>
+          {ARROW}
+        </button>
+        <ErrorText error={error} />
+      </div>
+
+      <div className="scard">
+        <span className="card-label">Instagram</span>
+        <p className="next-text">
+          Connected as @{me.instagram?.username}
+          {me.instagram?.followers_count != null ? `, ${me.instagram.followers_count.toLocaleString()} followers` : ''}.
+        </p>
+        <div style={{ marginTop: 14 }}>
+          <button
+            type="button"
+            className="btn-pill-outline"
+            onClick={() => {
+              if (!confirm('Disconnect Instagram? Tests that are running will pause until you connect again.')) return
+              api('/me/instagram/disconnect', { method: 'POST' }).then(reloadMe, (e) => setError(e.message))
+            }}
+          >
+            <span>Disconnect Instagram</span>
+            {ARROW}
+          </button>
+        </div>
+        <p className="helper-note">Nothing is deleted. Connect again to carry on.</p>
+      </div>
+
+      <div className="scard">
+        <span className="card-label">Your account</span>
+        {me.email && <p className="next-text">Signed in as {me.email}</p>}
+        <div className="wait-list">
+          <Link to="/privacy" className="wait-item">
+            <span>What we read, post and keep</span>
+            {ARROW}
+          </Link>
+          <button type="button" className="wait-item" onClick={() => api('/auth/logout', { method: 'POST' }).then(reloadMe)}>
+            <span>Sign out</span>
+            {ARROW}
+          </button>
+          <button
+            type="button"
+            className="wait-item"
+            onClick={async () => {
+              if (!confirm('Delete your account and all your data? This cannot be undone.')) return
+              await api('/me', { method: 'DELETE' })
+              reloadMe()
+            }}
+          >
+            <span>Delete my account and all my data</span>
+            {ARROW}
+          </button>
+        </div>
+      </div>
+    </Flow>
+  )
+}
+
+const PRIVACY: [string, string[]][] = [
+  ['What we read from Instagram', ['Your reels and how each one did: reach, shares, saves and watch time.', 'The comments on your reels, to spot what your viewers ask for.', 'Your follower count, day by day.']],
+  ['What we post', ['Only versions you have looked at and approved, at the times shown on screen.', 'Test versions go out as trial reels, which Instagram shows to people who don’t follow you.', 'A winner is posted to your followers only when you tap the button.']],
+  ['What we keep', ['Your name, email address and the answers you gave when you set up.', 'The clips you upload and the versions we cut from them.', 'The results of your tests and what they taught us about your account.']],
+  ['How we work it out', ['An AI model reads your captions, comments and videos to describe them and to suggest ideas.', 'The results themselves are counted from Instagram’s own numbers.']],
+  ['Leaving', ['Disconnecting Instagram in Settings stops us reading or posting straight away.', 'Deleting your account in Settings removes your data and your videos from our systems.', 'Removing the app inside Instagram does the same as disconnecting.']],
+]
+
+function PrivacyPage() {
+  return (
+    <Flow back="/" title="What we read, post and keep" sub="In plain words.">
+      {PRIVACY.map(([head, lines]) => (
+        <div key={head} className="scard">
+          <span className="card-label">{head}</span>
+          <div className="wait-list">
+            {lines.map((l) => (
+              <div key={l} className="wait-item is-tip">
+                <span>{l}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </Flow>
   )
 }
@@ -2151,6 +2449,7 @@ function Root() {
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
         <Route path="/reels" element={<ReelsPage me={me} />} />
         <Route path="/ideas" element={<IdeasPage me={me} />} />
+        <Route path="/settings" element={<SettingsPage me={me} reloadMe={loadMe} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />
@@ -2161,6 +2460,7 @@ function Root() {
     <Routes>
       <Route path="/signin" element={<SignInLink onDone={loadMe} />} />
       <Route path="/deletion" element={<DeletionStatus />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="*" element={signedIn()} />
     </Routes>
   )

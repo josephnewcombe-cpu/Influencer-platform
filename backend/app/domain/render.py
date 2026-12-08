@@ -73,6 +73,20 @@ def clip_problems(p: ProbeResult, min_s: float = 1.0) -> list[str]:
     return problems
 
 
+def clip_notes(p: ProbeResult) -> list[str]:
+    """Things worth a second look on a clip that is fine to use. None of these block the creator."""
+    notes = []
+    if not p.has_audio:
+        notes.append("There's no sound on this clip. That's fine if you meant it, but a voice usually holds people.")
+    if p.duration_s < 3:
+        notes.append(f"It's only {p.duration_s:.0f} seconds long. Longer gives the opening line time to be read.")
+    elif p.duration_s > 90:
+        notes.append(f"It's {p.duration_s:.0f} seconds long. Shorter reels tend to hold people, so try under a minute.")
+    if min(p.width, p.height) < 720:
+        notes.append("The picture is low resolution. Check your camera is set to 1080p.")
+    return notes
+
+
 # On-screen text styles, modelled on the looks creators pick in the Instagram app. Burned-in
 # text cannot use Instagram's own fonts, so these use Inter (bundled in the worker image).
 TEXT_STYLES: dict[str, str] = {
