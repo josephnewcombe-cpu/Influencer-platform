@@ -497,3 +497,40 @@ def test_next_reels_rest_on_evidence_and_never_repeat_an_opening(session, fake_i
             return ModelResult(ideas, "fake", "fake-1", 0.0)
 
     assert [i["idea"] for i in nextup.suggest(session, creator, Lazy())["ideas"]] == ["Answer the question"]
+
+
+def test_what_is_working_compares_subjects_and_caption_habits_for_any_creator(session, fake_ig, cipher, tmp_path):
+    from datetime import UTC, datetime
+
+    from app.models import IgAccount, MetricSnapshot, SnapshotAge, TagSet
+    from app.services import nextup, working
+
+    creator, *_ = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    acct = session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)).first()
+    when = datetime(2026, 11, 1, tzinfo=UTC)
+    for i in range(12):
+        strong = i < 5
+        post = Post(
+            ig_account_id=acct.id, ig_media_id=f"wk{i}", duration_s=20.0 + i, is_trial=False,
+            caption=f"I burned dinner again, take {i}" if strong else f"Five tips for week {i} #mealprep",
+            published_at=when - timedelta(days=i),
+        )  # fmt: skip
+        session.add(post)
+        session.flush()
+        views = 9000 + i if strong else 1000 + i
+        session.add(MetricSnapshot(post_id=post.id, age=SnapshotAge.D7, taken_at=when, views=views, shares=9, saves=3))
+        tags = {"topic": "kitchen disasters" if strong else "weekly meal plans", "hook_text": post.caption}
+        session.add(TagSet(post_id=post.id, vocabulary_version=2, tags=tags))
+    session.flush()
+
+    out = working.review(session, creator, MODEL)
+    top = out["subjects"][0]
+    assert (top["label"], top["reels"], top["outcome"]) == ("Kitchen disasters", 5, "works")
+    assert top["examples"][0]["views"] == 9004 and out["subjects"][-1]["outcome"] == "avoid"
+    found = {c["finding"].split(" get ")[0]: c["outcome"] for c in out["captions"]}
+    assert found["Captions that start with “I”, “my” or “we”"] == "works"
+    assert found["Captions with hashtags"] == "avoid"
+    assert creator.working == out
+    # The strongest subject becomes something an idea can rest on, with its reels as proof.
+    subject = next(e for e in nextup.gather(session, creator)[0] if e["kind"] == "subject")
+    assert "kitchen disasters" in subject["line"] and len(subject["reels"]) == 3

@@ -25,7 +25,7 @@ IDEAS = 3
 STRONG = 1.5  # times the usual reel's views
 SPREAD = 3  # the same clip must differ this much between wordings to be worth showing
 FORMATS = ("clip_with_text", "talking_to_camera", "voiceover")
-KINDS = ("winner", "same_clip", "comments", "pattern")
+KINDS = ("winner", "same_clip", "comments", "pattern", "subject")
 
 
 def _plain(text: str | None) -> str:
@@ -139,6 +139,23 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
                 ),
                 "permalink": r["post"].permalink,
                 "reels": [_proof(x) for x in same[:4]],
+                "comments": [],
+            }
+        )
+
+    for sub in ((creator.working or {}).get("subjects") or [])[:2]:
+        if sub.get("outcome") != "works":
+            continue
+        out.append(
+            {
+                "kind": "subject",
+                "line": (
+                    f"Your reels about {sub['label'].lower()} get a usual {sub['usual_views']:,} views, about "
+                    f"{sub['lift']:g}x your usual ({sub['reels']} reels)."
+                ),
+                "detail": "a subject that travels; find a new angle inside it",
+                "permalink": None,
+                "reels": sub.get("examples", []),
                 "comments": [],
             }
         )

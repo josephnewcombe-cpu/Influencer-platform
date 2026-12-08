@@ -380,6 +380,21 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
         return self._result(out or {}, usage)
 
+    def group_topics(self, *, topics, n):
+        numbered = "\n".join(f"{i}: {t}" for i, t in enumerate(topics))
+        prompt = (
+            f"Below are short notes on what each of one creator's reels is about, numbered. Sort them into at "
+            f"most {n} subjects, so the creator can see which subjects they keep returning to. A subject is what "
+            "the reel is about for the viewer, specific enough to act on: split a broad area into the distinct "
+            "angles the creator actually takes, and keep reels together only when a viewer would say they are "
+            "about the same thing. label names the subject in two to six plain words, in the creator's own terms, "
+            "with no marketing words. indexes lists the reels in it. Put each reel in one subject only. Leave out "
+            "reels that fit nowhere; do not make a catch-all group.\n\n" + numbered
+        )
+        schema = _arr(_obj({"label": STR, "indexes": _arr(INT)}))
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.1)
+        return self._result(out or [], usage)
+
     def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
         lines = [
             f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
@@ -389,7 +404,8 @@ class GeminiModelClient:
             f"A small Instagram creator wants to know what to film next. Suggest {n} reels, each resting on one "
             "numbered piece of evidence from their own account below. Kinds of evidence: winner (an opening line "
             "that travelled far), same_clip (the same footage did very differently with different words), "
-            "comments (what viewers keep saying or asking), pattern (a trait strong reels share).\n"
+            "comments (what viewers keep saying or asking), pattern (a trait strong reels share), subject (a "
+            "subject whose reels travel further than the rest).\n"
             "For each reel give: idea, one plain sentence saying what the reel is about, under twenty words; "
             "first_line, the words on screen in the first three seconds, under ninety characters, written in the "
             "creator's own voice as heard in their winning lines; format, how to shoot it; based_on, the number "

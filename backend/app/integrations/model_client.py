@@ -30,6 +30,7 @@ PROMPT_VERSIONS = {
     "more_options": "options-v1",
     "creative_audit": "creative-v1",
     "next_reels": "next-v1",
+    "group_topics": "topics-v1",
 }
 
 
@@ -76,6 +77,7 @@ class ModelClient(Protocol):
     ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
+    def group_topics(self, *, topics: list[str], n: int) -> ModelResult: ...
     def next_reels(
         self,
         *,
@@ -291,6 +293,12 @@ class FakeModelClient:
                 }
             )
         return self._r({"about": f"Reels about {topics[0]}", "steady": ["You post to camera"], "issues": issues})
+
+    def group_topics(self, *, topics, n):
+        groups: dict[str, list[int]] = {}
+        for i, t in enumerate(topics):
+            groups.setdefault(t.lower(), []).append(i)
+        return self._r([{"label": k.capitalize(), "indexes": v} for k, v in list(groups.items())[:n]])
 
     def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
         return self._r(

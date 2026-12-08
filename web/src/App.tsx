@@ -765,12 +765,12 @@ function TrialsCard({ t }: { t: Exclude<Trials, { trials: 0 }> }) {
   )
 }
 
-type NextIdea = { idea: string; first_line: string; format: 'clip_with_text' | 'talking_to_camera' | 'voiceover' | null; kind: 'winner' | 'same_clip' | 'comments' | 'pattern'; why: string; permalink: string | null; reels?: ProofReel[]; comments?: string[] }
+type NextIdea = { idea: string; first_line: string; format: 'clip_with_text' | 'talking_to_camera' | 'voiceover' | null; kind: 'winner' | 'same_clip' | 'comments' | 'pattern' | 'subject'; why: string; permalink: string | null; reels?: ProofReel[]; comments?: string[] }
 type ProofReel = { line: string; views: number; shares: number; saves: number; trial: boolean; published_at: string; permalink: string | null }
 type NextReels = { ideas: NextIdea[]; learned: string[]; seen_at?: string }
 
 const SHOOT: Record<string, string> = { clip_with_text: 'Short clip with text on screen', talking_to_camera: 'Talking to camera', voiceover: 'Clip with your voice over it' }
-const FROM: Record<NextIdea['kind'], string> = { winner: 'From a reel that travelled', same_clip: 'From the same clip, two results', comments: 'From your comments', pattern: 'From your trials' }
+const FROM: Record<NextIdea['kind'], string> = { winner: 'From a reel that travelled', same_clip: 'From the same clip, two results', comments: 'From your comments', pattern: 'From your trials', subject: 'From a subject that travels' }
 
 // What to film next. Each idea shows the thing in her own account that it rests on.
 function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) => Promise<unknown>; onMore: () => void }) {
@@ -855,6 +855,76 @@ function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) 
       >
         {busy === 'more' ? 'Thinking. Check back in a minute.' : 'Give me three more'}
       </button>
+    </section>
+  )
+}
+
+type Working = {
+  usual_views?: number
+  subjects: { label: string; reels: number; usual_views: number; lift: number; shares_per_1000: number; saves_per_1000: number; outcome: 'works' | 'avoid' | 'level'; examples: ProofReel[] }[]
+  captions: { finding: string; outcome: 'works' | 'avoid'; reels: number; others: number }[]
+}
+
+// Which subjects and caption habits go with better results, from this creator's own reels.
+function WorkingCard({ w }: { w: Working }) {
+  return (
+    <section className="jcard" aria-label="What’s working for you">
+      <span className="card-label">What’s working for you</span>
+      <LearnTag />
+      {w.subjects.length > 0 && (
+        <>
+          <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+            {w.subjects[0].outcome === 'works' ? `Your reels about ${w.subjects[0].label.toLowerCase()} travel furthest.` : 'How your subjects compare.'}
+          </p>
+          <div className="finding-list">
+            {w.subjects.map((s) => (
+              <div key={s.label} className="finding-item">
+                <p className="finding-text">{s.label}</p>
+                <span className="finding-meta">
+                  A usual one gets {s.usual_views.toLocaleString()} views{s.outcome !== 'level' ? `, about ${s.lift}x your usual` : ', about your usual'} · {s.shares_per_1000} shares and {s.saves_per_1000} saves per 1,000 views · {s.reels} reels
+                </span>
+                <details className="evidence">
+                  <summary>See the reels</summary>
+                  {s.examples.map((r) => (
+                    <p key={r.permalink ?? r.line + r.views} className="evidence-reel">
+                      “{r.line}”
+                      <span className="finding-meta">
+                        {r.views.toLocaleString()} views · {r.shares} shares · {r.saves} saves
+                        {r.permalink && (
+                          <>
+                            {' · '}
+                            <a className="underline" href={r.permalink} target="_blank" rel="noreferrer">
+                              Open on Instagram
+                            </a>
+                          </>
+                        )}
+                      </span>
+                    </p>
+                  ))}
+                </details>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {w.captions.length > 0 && (
+        <>
+          <span className="card-label" style={{ marginTop: 16 }}>
+            In your captions
+          </span>
+          <div className="finding-list">
+            {w.captions.map((c) => (
+              <div key={c.finding} className="finding-item">
+                <p className="finding-text">{c.finding}</p>
+                <span className="finding-meta">
+                  {c.reels} reels against {c.others}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <p className="card-sub">These are patterns in what you’ve already posted, not tested results. A test is how you confirm one.</p>
     </section>
   )
 }
@@ -1563,6 +1633,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const setup = useLoad(() => api<Setup>('/me/setup'))
   const trials = useLoad(() => api<Trials>('/me/trials'))
   const next = useLoad(() => api<NextReels>('/me/next'))
+  const working = useLoad(() => api<Working>('/me/working'))
   const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
   useEffect(() => {
     if (!setupBusy) return
@@ -1631,6 +1702,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           onMore={() => api('/me/next', { method: 'POST' }).then(() => setTimeout(next.reload, 45000))}
         />
       )}
+      {working.data && working.data.subjects.length + working.data.captions.length > 0 && <WorkingCard w={working.data} />}
       {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (

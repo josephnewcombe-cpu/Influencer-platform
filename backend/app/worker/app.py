@@ -216,11 +216,17 @@ def creative_audit(creator_id: str) -> int:
 def next_reels(creator_id: str) -> int:
     """Turn what the reels, trials and comments show into a few ideas to make next."""
     from app.models import Creator
-    from app.services import nextup
+    from app.services import nextup, working
 
     _, _, model, _ = _deps()
     with unit_of_work() as s:
         creator = s.get(Creator, uuid.UUID(creator_id))
+        if creator:
+            try:
+                with s.begin_nested():
+                    working.review(s, creator, model)
+            except Exception:
+                log.exception("could not work out what is working for %s", creator_id)
         out = nextup.suggest(s, creator, model) if creator else None
     return len(out["ideas"]) if out else 0
 

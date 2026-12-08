@@ -446,6 +446,12 @@ def redo_creative(creator: Creator = Depends(current_creator)):
     return {"queued": True}
 
 
+@router.get("/me/working")
+def my_working(creator: Creator = Depends(current_creator)):
+    """Which subjects and caption habits go with better results, from the creator's own reels."""
+    return creator.working or {"subjects": [], "captions": []}
+
+
 @router.get("/me/next")
 def my_next(creator: Creator = Depends(current_creator)):
     """A few reels to make next, each with the evidence it rests on."""
