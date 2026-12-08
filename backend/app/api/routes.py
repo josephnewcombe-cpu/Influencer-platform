@@ -55,6 +55,7 @@ from app.services import (
     builder,
     growth,
     moments,
+    numbers,
     patterns,
     publisher,
     remix,
@@ -384,6 +385,12 @@ def _watched(session: Session, acct_ids) -> int:
 def my_growth(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     """Followers over time, with tests marked, and what has gone along with new followers."""
     return growth.summary(session, creator)
+
+
+@router.get("/me/numbers")
+def my_numbers(days: int = 30, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """The dashboard: followers, the period's headline numbers, each reel, and what has worked."""
+    return numbers.summary(session, creator, days)
 
 
 class RemixIn(BaseModel):

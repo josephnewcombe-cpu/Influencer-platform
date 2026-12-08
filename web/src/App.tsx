@@ -1358,6 +1358,10 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       ))}
 
       {growth.data && <GrowthCard g={growth.data} />}
+      <Link to="/numbers" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
+        <span>See all your numbers</span>
+        {ARROW}
+      </Link>
 
       {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first metric={metric} />}
 
@@ -2289,6 +2293,333 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
   )
 }
 
+// ---------- your numbers: the dashboard ----------
+
+type Headline = { reels: number; reach: number; shares_per_reach: number | null; saves_per_reach: number | null; watch_share: number | null }
+type NumReel = { id: string; caption: string | null; permalink: string | null; thumbnail_url: string | null; published_at: string; trial: boolean; value: number; times_usual: number | null }
+type Group = { label: string; reels: number; value: number }
+type Numbers = {
+  days: number
+  lead_metric: string
+  usual: number | null
+  followers: { now: number | null; target: number | null; gained: number | null; per_day: number | null; days: { day: string; gained: number | null }[]; markers: { day: string; kind: string }[] }
+  now: Headline
+  before: Headline | null
+  reels: NumReel[]
+  best: NumReel[]
+  works: { opening: Group[]; format: Group[] }
+  tests: { run: number; winners: number; lift: number | null }
+  trial: { reels: number; reach: number }
+}
+
+const LEAD_NAME: Record<string, string> = { shares_per_reach: 'Shares per 1,000 reached', saves_per_reach: 'Saves per 1,000 reached', watch_share: 'Average share of each reel watched' }
+const times = (x: number) => `${x.toFixed(1).replace(/\.0$/, '')}x`
+
+function NumbersPage({ me }: { me: Me }) {
+  const [days, setDays] = useState(30)
+  const { data: n, error } = useLoad(() => api<Numbers>(`/me/numbers?days=${days}`), [days])
+  const [picked, setPicked] = useState<string | null>(null)
+  const isWatch = n?.lead_metric === 'watch_share'
+  const show = (v: number | null | undefined) => (v == null ? '–' : isWatch ? `${Math.round(v * 100)}%` : (v * 1000).toFixed(1))
+  const rate = (v: number | null) => (v == null ? '–' : (v * 1000).toFixed(1))
+  const pct = (v: number | null) => (v == null ? '–' : `${Math.round(v * 100)}%`)
+  // "up from 8.9" for rates, "up 22%" for counts; nothing when there is no period before to compare with.
+  const from = (now: number | null, was: number | null | undefined, fmt: (v: number | null) => string) =>
+    now == null || was == null ? null : fmt(now) === fmt(was) ? 'same as before' : `${now > was ? 'up' : 'down'} from ${fmt(was)}`
+  const change = (now: number, was: number | undefined) =>
+    was == null || was === 0 ? null : now === was ? 'same as before' : `${now > was ? 'up' : 'down'} ${Math.abs(Math.round(((now - was) / was) * 100))}%`
+  const down = (t: string | null) => (t?.startsWith('down') ? 'is-neutral' : '')
+  const word = n ? metricWord(n.lead_metric) : 'shares'
+  const leadKey = (n?.lead_metric ?? 'shares_per_reach') as 'shares_per_reach' | 'saves_per_reach' | 'watch_share'
+  const lead = n ? from(n.now[leadKey], n.before?.[leadKey], isWatch ? pct : rate) : null
+  const f = n?.followers
+  const maxGain = Math.max(1, ...(f?.days.map((d) => d.gained ?? 0) ?? []))
+  const marks = new Map(f?.markers.map((m) => [m.day, m.kind]) ?? [])
+  const count = (k: string) => f?.markers.filter((m) => m.kind === k).length ?? 0
+  const top = Math.max(n?.usual ?? 0, ...(n?.reels.map((r) => r.value) ?? [])) * 1.1 || 1
+  const active = n?.reels.find((r) => r.id === picked) ?? n?.best[0]
+  const bars = (groups: Group[]) => {
+    const most = Math.max(...groups.map((g) => g.value), n?.usual ?? 0) || 1
+    return (
+      <div className="compare-list">
+        {groups.map((g, i) => (
+          <div key={g.label} className="bar-row">
+            <div className="bar-row-head">
+              <div className="bar-row-left">
+                <span className="bar-row-name">{g.label}</span>
+                <span className="bar-row-count">· {g.reels} reels</span>
+              </div>
+              <span className="bar-row-val">{show(g.value)}</span>
+            </div>
+            <div className="bar-track">
+              <div className={`bar-fill ${i === 0 ? 'is-top' : ''}`} style={{ width: `${Math.max(3, (g.value / most) * 100)}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+  const others = (
+    [
+      ['shares_per_reach', 'Shares per 1,000', rate],
+      ['saves_per_reach', 'Saves per 1,000', rate],
+      ['watch_share', 'Avg. reel watched', pct],
+    ] as const
+  ).filter(([k]) => k !== leadKey)
+  return (
+    <div className="nums">
+      <main className="app-shell">
+        <header className="top-bar">
+          <Link to="/" className="brand-mark">
+            ← Creator testing
+          </Link>
+          <span className="top-handle">@{me.instagram?.username}</span>
+        </header>
+        <div className="screen-header">
+          <div className="screen-title-row">
+            <h1 className="screen-title">Your numbers</h1>
+            <p className="screen-sub">
+              Last {days} days · compared to the {days} days before
+            </p>
+          </div>
+          <div className="period-switch" role="tablist" aria-label="Choose time period">
+            {[7, 30, 90].map((d) => (
+              <button key={d} type="button" role="tab" aria-selected={d === days} className={`btn-pill-sm ${d === days ? 'is-selected' : ''}`} onClick={() => setDays(d)}>
+                {d} days
+              </button>
+            ))}
+          </div>
+        </div>
+        <ErrorText error={error} />
+        {n && f && (
+          <>
+            <section className="card" aria-label="Followers">
+              <span className="card-label">Followers</span>
+              <div className="follower-figure-row">
+                <span className="follower-figure">{f.now?.toLocaleString() ?? '–'}</span>
+                <span className="follower-total-label">Total followers</span>
+              </div>
+              {f.target && f.now != null && (
+                <div className="goal-wrap">
+                  <div className="goal-top">
+                    <span className="goal-label">Goal: {f.target.toLocaleString()} followers</span>
+                    <span className="goal-meta">
+                      {Math.min(100, Math.round((f.now / f.target) * 100))}% · {Math.max(0, f.target - f.now).toLocaleString()} to go
+                    </span>
+                  </div>
+                  <div className="goal-track" role="progressbar" aria-valuenow={f.now} aria-valuemin={0} aria-valuemax={f.target}>
+                    <div className="goal-fill" style={{ width: `${Math.min(100, (f.now / f.target) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
+              {f.days.length > 0 ? (
+                <div className="chart-wrap" role="img" aria-label={`New followers per day over the last ${days} days`}>
+                  <div className="chart-tooltip">New followers per day</div>
+                  {f.days.map((d) => {
+                    const h = Math.max(2, ((d.gained ?? 0) / maxGain) * 100)
+                    return (
+                      <div key={d.day} className="chart-bar-col" title={`${new Date(d.day).toLocaleDateString([], { day: 'numeric', month: 'short' })}: ${d.gained ?? 0}`}>
+                        <div className="chart-bar is-ready" style={{ height: `${h}%` }} />
+                        {marks.has(d.day) && <span className={`chart-dot is-ready ${marks.get(d.day) === 'winner' ? 'is-winner' : ''}`} style={{ bottom: `${h}%` }} />}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="empty-note">Instagram hasn’t given us daily follower numbers for this period yet.</p>
+              )}
+              <div className="follower-stats">
+                <div className="stat-group">
+                  <div className="stat-item">
+                    <span className="stat-strong">
+                      {f.gained == null ? '–' : `${f.gained >= 0 ? '+' : ''}${f.gained.toLocaleString()}`} in {f.days.length || days} days
+                    </span>
+                    {f.per_day != null && <span className="stat-sub">~{Math.round(f.per_day)} per day</span>}
+                  </div>
+                </div>
+                <span className="chart-range">Last {days} days</span>
+              </div>
+              <div className="follower-marks">
+                <span className="mark-item">
+                  <span className="mark-dot" aria-hidden />
+                  {count('test')} {count('test') === 1 ? 'test' : 'tests'} started
+                </span>
+                <span className="mark-item">
+                  <span className="mark-dot is-winner" aria-hidden />
+                  {count('winner')} {count('winner') === 1 ? 'winner' : 'winners'} found
+                </span>
+              </div>
+            </section>
+
+            <section className="card card-highlight" aria-label="Headline numbers">
+              <div className="card-header-row">
+                <span className="card-label">This period</span>
+                <span className="tag tag-learn">{days} days</span>
+              </div>
+              <div className="headline-lead">
+                <div className="headline-lead-left">
+                  <span className="headline-big">{isWatch ? pct(n.now[leadKey]) : rate(n.now[leadKey])}</span>
+                  <span className="headline-name">{LEAD_NAME[n.lead_metric]} · your main measure</span>
+                </div>
+                {lead && <span className={`delta-pill ${down(lead)}`}>{lead}</span>}
+              </div>
+              <div className="kpi-grid">
+                <div className="kpi-cell">
+                  <span className="kpi-val">{n.now.reach.toLocaleString()}</span>
+                  <span className="kpi-lbl">People reached</span>
+                  <span className={`kpi-change ${down(change(n.now.reach, n.before?.reach))}`}>{change(n.now.reach, n.before?.reach)}</span>
+                </div>
+                {others.map(([k, label, fmt]) => (
+                  <div key={k} className="kpi-cell">
+                    <span className="kpi-val">{fmt(n.now[k])}</span>
+                    <span className="kpi-lbl">{label}</span>
+                    <span className={`kpi-change ${down(from(n.now[k], n.before?.[k], fmt))}`}>{from(n.now[k], n.before?.[k], fmt)}</span>
+                  </div>
+                ))}
+                <div className="kpi-cell">
+                  <span className="kpi-val">{n.now.reels}</span>
+                  <span className="kpi-lbl">Reels posted</span>
+                  <span className="kpi-change is-neutral">
+                    {n.before == null ? null : n.now.reels === n.before.reels ? 'same as before' : `${n.now.reels > n.before.reels ? 'up' : 'down'} ${Math.abs(n.now.reels - n.before.reels)} from before`}
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section className="card" aria-label="Each reel over time">
+              <span className="card-label">{LEAD_NAME[n.lead_metric]} · each reel</span>
+              <h2 className="card-title">How your reels did over time</h2>
+              {n.reels.length === 0 ? (
+                <p className="card-sub">No reels with results in this period yet.</p>
+              ) : (
+                <>
+                  <p className="card-sub">Tap any bar to check the reel.{n.usual != null && ` Dashed line is your usual (${show(n.usual)}).`}</p>
+                  <div className="shares-chart-box" role="img" aria-label={`Each reel in the last ${days} days on ${word}`}>
+                    {active && (
+                      <div className="shares-tooltip">
+                        {(active.caption ?? 'Reel').slice(0, 26)} · {show(active.value)} ({active.trial ? 'Trial' : 'Reel'})
+                      </div>
+                    )}
+                    {n.usual != null && (
+                      <div className="usual-h-line" aria-hidden style={{ bottom: `calc(22px + (100% - 48px) * ${n.usual / top})` }}>
+                        <span className="usual-h-label">Your usual: {show(n.usual)}</span>
+                      </div>
+                    )}
+                    {n.reels.map((r, i) => (
+                      <div key={r.id} className={`reel-bar-col ${active?.id === r.id ? 'is-active' : ''}`} role="button" tabIndex={0} onClick={() => setPicked(r.id)} onKeyDown={(e) => e.key === 'Enter' && setPicked(r.id)}>
+                        <div className={`reel-bar ${r.trial ? 'is-trial' : ''}`} style={{ height: `${Math.max(3, Math.round((r.value / top) * 100))}%` }} />
+                        <span className="reel-bar-date">{i === 0 && n.reels.length > 1 ? `${days}d ago` : i === n.reels.length - 1 ? 'Latest' : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="chart-legend">
+                    <span className="legend-item">
+                      <span className="legend-swatch" aria-hidden />
+                      Your reels
+                    </span>
+                    <span className="legend-item">
+                      <span className="legend-swatch is-trial" aria-hidden />
+                      Trial reels
+                    </span>
+                  </div>
+                </>
+              )}
+            </section>
+
+            {n.best.length > 0 && (
+              <section className="card" aria-label="Best reels in the period">
+                <div className="card-header-row">
+                  <span className="card-label">Best reels</span>
+                  <span className="tag tag-best">
+                    <Line>{STAR}</Line>
+                    Top {n.best.length}
+                  </span>
+                </div>
+                <div className="reel-list">
+                  {n.best.map((r) => (
+                    <a key={r.id} className="reel-row" href={r.permalink ?? undefined} target="_blank" rel="noreferrer">
+                      <div className={`reel-thumb ${r.thumbnail_url ? '' : 'is-empty'}`}>{r.thumbnail_url && <img src={r.thumbnail_url} alt="" />}</div>
+                      <div className="reel-info">
+                        <span className="reel-caption">{r.caption ? `“${r.caption}”` : 'A reel with no caption'}</span>
+                        <div className="reel-metric-row">
+                          <span className="reel-score">{isWatch ? `${show(r.value)} watched` : `${show(r.value)} ${word} per 1,000`}</span>
+                          {r.times_usual != null && r.times_usual >= 1.1 && <span className="reel-mult">{times(r.times_usual)} usual</span>}
+                        </div>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {(n.works.opening.length > 0 || n.works.format.length > 0) && (
+              <section className="card" aria-label="What works for you">
+                <div className="card-header-row">
+                  <span className="card-label">What works for you</span>
+                  <span className="tag tag-learn">
+                    <Line>{STAR}</Line>
+                    Learn
+                  </span>
+                </div>
+                <p className="card-sub" style={{ marginTop: 0 }}>
+                  {isWatch ? 'Average share of the reel watched' : `Average ${word} per 1,000 reached`}, across all your reels.
+                </p>
+                {n.works.opening.length > 0 && (
+                  <>
+                    <span className="group-sublabel is-first">By opening type</span>
+                    {bars(n.works.opening)}
+                  </>
+                )}
+                {n.works.opening.length > 0 && n.works.format.length > 0 && <div className="divider" />}
+                {n.works.format.length > 0 && (
+                  <>
+                    <span className={`group-sublabel ${n.works.opening.length ? '' : 'is-first'}`}>By format</span>
+                    {bars(n.works.format)}
+                  </>
+                )}
+              </section>
+            )}
+
+            <section className="card" aria-label="Tests">
+              <div className="card-header-row">
+                <span className="card-label">Tests</span>
+                <span className="tag tag-test">Testing</span>
+              </div>
+              <h2 className="card-title">
+                {n.tests.lift != null ? `Winners beat your usual by ${times(n.tests.lift)} on average` : n.tests.run ? 'No winner yet. Each test narrows it down.' : 'Run your first test to start this off'}
+              </h2>
+              <div className="test-stats-row">
+                <div className="test-stat">
+                  <span className="test-stat-val">{n.tests.run}</span>
+                  <span className="test-stat-lbl">Tests run</span>
+                </div>
+                <div className="test-stat">
+                  <span className="test-stat-val">{n.tests.winners}</span>
+                  <span className="test-stat-lbl">Winners found</span>
+                </div>
+                <div className="test-stat">
+                  <span className="test-stat-val">{n.tests.lift != null ? times(n.tests.lift) : '–'}</span>
+                  <span className="test-stat-lbl">Avg. winner lift</span>
+                </div>
+              </div>
+            </section>
+
+            {n.trial.reels > 0 && (
+              <section className="card" aria-label="Trial reels">
+                <span className="card-label">Trial reels</span>
+                <h2 className="card-title">{n.trial.reach.toLocaleString()} people who don’t follow you saw your trial reels</h2>
+                <p className="card-sub">
+                  That’s from {n.trial.reels} trial {n.trial.reels === 1 ? 'reel' : 'reels'} in this period. Trial reels go straight to new people, so you can test ideas without tiring your followers.
+                </p>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
+
 // ---------- settings and privacy ----------
 
 function SettingsPage({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
@@ -2449,6 +2780,7 @@ function Root() {
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
         <Route path="/reels" element={<ReelsPage me={me} />} />
         <Route path="/ideas" element={<IdeasPage me={me} />} />
+        <Route path="/numbers" element={<NumbersPage me={me} />} />
         <Route path="/settings" element={<SettingsPage me={me} reloadMe={loadMe} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />

@@ -127,3 +127,20 @@ def test_week_names_one_thing_and_a_goal(session, fake_ig, cipher, tmp_path):
 
     quiet = ProbeResult(duration_s=2, width=540, height=960, fps=30, has_audio=False, raw={})
     assert len(clip_notes(quiet)) == 3
+
+
+def test_numbers_add_up_for_the_period(session, fake_ig, cipher, tmp_path):
+    from app.services import numbers
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    later = when + timedelta(hours=73)
+    collector.run_collector(session, fake_ig, cipher, now=later)
+    autopilot.read_finished_tests(session, MODEL)
+
+    out = numbers.summary(session, creator, days=7, now=later)
+    assert out["days"] == 7 and out["now"]["reels"] == len(posts) == out["trial"]["reels"]
+    assert out["now"]["reach"] == out["trial"]["reach"] > 0
+    assert out["tests"]["run"] == 1 and out["tests"]["winners"] == 1 and out["tests"]["lift"] > 1
+    assert out["best"][0]["value"] == max(r["value"] for r in out["reels"])
+    assert "test" in {m["kind"] for m in out["followers"]["markers"]}
+    assert numbers.summary(session, creator, days=5, now=later)["days"] == 30  # only the offered periods

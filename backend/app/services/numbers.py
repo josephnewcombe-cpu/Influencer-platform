@@ -1,0 +1,177 @@
+"""The creator's numbers for a period: followers, reach, how each reel did, and what has worked.
+
+Every figure here is counted from what Instagram reported. Nothing is estimated."""
+
+from __future__ import annotations
+
+import statistics
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.domain import verdict as engine
+from app.domain.verdict import LEAD_METRIC_FOR_GOAL
+from app.models import (
+    Concept,
+    Creator,
+    FollowerDay,
+    IgAccount,
+    LeadMetric,
+    Post,
+    TagSet,
+    Test,
+    Variant,
+    Verdict,
+    VerdictCall,
+)
+from app.services import moments, publisher
+from app.services.verdicts import _snapshot
+
+PERIODS = (7, 30, 90)
+MIN_GROUP = 2  # reels needed before an opening or format gets a bar
+
+
+def _read(session: Session, post: Post, metric: LeadMetric) -> dict:
+    snap = _snapshot(session, post)
+    kw = (
+        {}
+        if snap is None
+        else {"shares": snap.shares, "saves": snap.saves, "avg_watch_time_ms": snap.avg_watch_time_ms}
+    )
+    reach = snap.reach if snap else None
+    return {
+        "post": post,
+        "reach": reach or 0,
+        "shares": (snap.shares or 0) if snap else 0,
+        "saves": (snap.saves or 0) if snap else 0,
+        "watched": engine.lead_value(LeadMetric.WATCH_SHARE, reach=reach, duration_s=post.duration_s, **kw),
+        "value": engine.lead_value(metric, reach=reach, duration_s=post.duration_s, **kw),
+    }
+
+
+def _headline(rows: list[dict]) -> dict:
+    reach = sum(r["reach"] for r in rows)
+    watched = [r["watched"] for r in rows if r["watched"] is not None]
+    return {
+        "reels": len(rows),
+        "reach": reach,
+        "shares_per_reach": sum(r["shares"] for r in rows) / reach if reach else None,
+        "saves_per_reach": sum(r["saves"] for r in rows) / reach if reach else None,
+        "watch_share": statistics.mean(watched) if watched else None,
+    }
+
+
+def _groups(session: Session, rows: list[dict], tag: str) -> list[dict]:
+    by: dict[str, list[float]] = {}
+    for r in rows:
+        if r["value"] is None:
+            continue
+        ts = session.scalar(select(TagSet).where(TagSet.post_id == r["post"].id).order_by(TagSet.created_at.desc()))
+        label = ((ts.tags if ts else None) or {}).get(tag)
+        if label and label != "other":
+            by.setdefault(label, []).append(r["value"])
+    out = [
+        {"label": k.replace("_", " ").capitalize(), "reels": len(v), "value": statistics.mean(v)}
+        for k, v in by.items()
+        if len(v) >= MIN_GROUP
+    ]
+    return sorted(out, key=lambda g: -g["value"])[:4]
+
+
+def _first_line(caption: str | None) -> str | None:
+    line = (caption or "").strip().split("\n")[0].strip()
+    return (line[:80] + "…" if len(line) > 80 else line) or None
+
+
+def summary(session: Session, creator: Creator, days: int = 30, now: datetime | None = None) -> dict:
+    now = now or datetime.now(UTC)
+    days = days if days in PERIODS else 30
+    start, before = now - timedelta(days=days), now - timedelta(days=2 * days)
+    metric = LEAD_METRIC_FOR_GOAL[creator.goal]
+    accts = list(session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)))
+    ids = [a.id for a in accts]
+    posts = list(session.scalars(select(Post).where(Post.ig_account_id.in_(ids)).order_by(Post.published_at)))
+    rows = [_read(session, p, metric) for p in posts]
+    own = [r["value"] for r in rows if r["value"] is not None and r["post"].variant_id is None]
+    usual = statistics.median(own) if own else None
+    this = [r for r in rows if r["post"].published_at >= start]
+    last = [r for r in rows if before <= r["post"].published_at < start]
+
+    # Followers
+    fdays = list(
+        session.scalars(
+            select(FollowerDay)
+            .where(FollowerDay.ig_account_id.in_(ids), FollowerDay.day > start.date())
+            .order_by(FollowerDay.day)
+        )
+    )
+    gained = [d.gained for d in fdays if d.gained is not None]
+    followers = next(
+        (a.followers_count for a in accts if a.followers_count is not None and not a.disconnected_at), None
+    )
+    target = creator.follower_goal or next((m for m in moments.MILESTONES if m > (followers or 0)), None)
+
+    # Tests
+    concept_ids = select(Concept.id).where(Concept.creator_id == creator.id).scalar_subquery()
+    by_variant = {r["post"].variant_id: r for r in rows if r["post"].variant_id}
+    run, winners, lifts, markers = 0, 0, [], []
+    for test in session.scalars(select(Test).where(Test.concept_id.in_(concept_ids))):
+        variant_ids = list(session.scalars(select(Variant.id).where(Variant.test_id == test.id)))
+        posted = [by_variant[v]["post"].published_at for v in variant_ids if v in by_variant]
+        if not posted:
+            continue
+        run += 1
+        if min(posted) >= start:
+            markers.append({"day": min(posted).date(), "kind": "test"})
+        won = session.scalar(
+            select(Verdict)
+            .where(Verdict.test_id == test.id, Verdict.call == VerdictCall.WINNER, Verdict.released_at.is_not(None))
+            .order_by(Verdict.released_at.desc())
+        )
+        if won is None:
+            continue
+        winners += 1
+        if won.released_at >= start:
+            markers.append({"day": won.released_at.date(), "kind": "winner"})
+        best = publisher.winner_variant(session, test)
+        value = by_variant.get(best.id, {}).get("value") if best else None
+        if value is not None and usual:
+            lifts.append(value / usual)
+
+    trial = [r for r in this if r["post"].is_trial]
+    measured = [r for r in this if r["value"] is not None]
+
+    def reel(r: dict) -> dict:
+        p = r["post"]
+        return {
+            "id": p.id,
+            "caption": _first_line(p.caption),
+            "permalink": p.permalink,
+            "thumbnail_url": p.thumbnail_url,
+            "published_at": p.published_at,
+            "trial": p.is_trial,
+            "value": r["value"],
+            "times_usual": r["value"] / usual if usual else None,
+        }
+
+    return {
+        "days": days,
+        "lead_metric": metric.value,
+        "usual": usual,
+        "followers": {
+            "now": followers,
+            "target": target,
+            "gained": sum(gained) if gained else None,
+            "per_day": sum(gained) / len(gained) if gained else None,
+            "days": [{"day": d.day, "gained": d.gained} for d in fdays],
+            "markers": sorted(markers, key=lambda m: m["day"]),
+        },
+        "now": _headline(this),
+        "before": _headline(last) if last else None,
+        "reels": [reel(r) for r in measured],
+        "best": [reel(r) for r in sorted(measured, key=lambda r: -r["value"])[:3]],
+        "works": {"opening": _groups(session, rows, "hook_type"), "format": _groups(session, rows, "format")},
+        "tests": {"run": run, "winners": winners, "lift": statistics.mean(lifts) if lifts else None},
+        "trial": {"reels": len(trial), "reach": sum(r["reach"] for r in trial)},
+    }
