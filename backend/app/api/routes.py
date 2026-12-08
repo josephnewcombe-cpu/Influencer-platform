@@ -61,6 +61,7 @@ from app.services import (
     numbers,
     patterns,
     planner,
+    plans,
     publisher,
     remix,
     setup,
@@ -444,6 +445,38 @@ def redo_creative(creator: Creator = Depends(current_creator)):
     """Read the page again, for instance after a run of new reels."""
     jobs.defer("creative_audit", creator_id=str(creator.id))
     return {"queued": True}
+
+
+class PlanIn(BaseModel):
+    idea: str = Field(min_length=2, max_length=400)
+    first_line: str = Field(min_length=2, max_length=200)
+    format: str | None = None
+    why: str | None = Field(default=None, max_length=600)
+
+
+@router.post("/me/plans", status_code=201)
+def make_plan(body: PlanIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Turn an idea into what to put on screen, what to film and what to write, in the creator's voice."""
+    try:
+        concept = plans.make(
+            session, creator, get_model_client(),
+            idea=body.idea, first_line=body.first_line, fmt=body.format, why=body.why,
+        )  # fmt: skip
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(502, "We couldn't write the plan just now. Try again in a moment.") from exc
+    session.commit()
+    return {"id": concept.id}
+
+
+@router.get("/plans/{concept_id}")
+def get_plan(
+    concept_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    concept = _owned(session, Concept, concept_id, creator)
+    if not concept.plan:
+        raise HTTPException(404, "No plan for this idea yet")
+    return {"id": concept.id, **concept.plan}
 
 
 @router.get("/me/working")
@@ -930,6 +963,7 @@ def get_concept(
     tests = session.scalars(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at))
     return {
         **_row(c, "id", "idea", "status"),
+        "has_plan": bool(c.plan),
         "briefs": [_row(b, "id", "format", "created_at") for b in briefs],
         "tests": [_row(t, "id", "brief_id", "round_number", "status") for t in tests],
     }

@@ -534,3 +534,47 @@ def test_what_is_working_compares_subjects_and_caption_habits_for_any_creator(se
     # The strongest subject becomes something an idea can rest on, with its reels as proof.
     subject = next(e for e in nextup.gather(session, creator)[0] if e["kind"] == "subject")
     assert "kitchen disasters" in subject["line"] and len(subject["reels"]) == 3
+
+
+def test_a_plan_keeps_the_chosen_opening_and_carries_the_creators_voice(session, fake_ig, cipher, tmp_path):
+    from datetime import UTC, datetime
+
+    from app.integrations.model_client import ModelResult
+    from app.models import IgAccount, MetricSnapshot, SnapshotAge, TagSet
+    from app.services import plans, working
+
+    creator, *_ = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    acct = session.scalars(select(IgAccount).where(IgAccount.creator_id == creator.id)).first()
+    when = datetime(2026, 11, 1, tzinfo=UTC)
+    for i in range(10):
+        caption = f"I burned dinner again and here is what I learned the hard way, part {i}."
+        post = Post(ig_account_id=acct.id, ig_media_id=f"pl{i}", caption=caption, published_at=when, is_trial=False)
+        session.add(post)
+        session.flush()
+        session.add(MetricSnapshot(post_id=post.id, age=SnapshotAge.D7, taken_at=when, views=1000 * (i + 1)))
+        session.add(TagSet(post_id=post.id, vocabulary_version=2, tags={"topic": "dinner", "hook_text": caption}))
+    session.flush()
+
+    voice = working.review(session, creator, MODEL)["voice"]
+    assert voice["sounds_like"] and voice["sharpen"][0]["what"] == "Start with what happened to you"
+
+    concept = plans.make(session, creator, MODEL, idea="The night it all went wrong", first_line="I gave up at 6pm")
+    plan = concept.plan
+    assert plan["on_screen"][0] == "I gave up at 6pm" and plan["shots"][0]["seconds"] == 7
+    assert plan["caption"] and plan["voice_used"] == ["Start with what happened to you"]
+    assert "I gave up at 6pm" in concept.idea
+
+    class Rewriter:
+        provider, model = "fake", "fake-1"
+
+        def content_plan(self, **_):
+            out = {
+                "on_screen": ["A different opening", "i gave up at 6pm", "Then this"],
+                "shots": [{"shot": "Stir a pan", "seconds": 400, "say": ""}, {"shot": " ", "seconds": 2}],
+                "caption": "Words.",
+            }
+            return ModelResult(out, "fake", "fake-1", 0.0)
+
+    plan = plans.make(session, creator, Rewriter(), idea="Again", first_line="I gave up at 6pm").plan
+    assert plan["on_screen"] == ["I gave up at 6pm", "A different opening", "Then this"]
+    assert plan["shots"] == [{"shot": "Stir a pan", "seconds": 60, "say": ""}]

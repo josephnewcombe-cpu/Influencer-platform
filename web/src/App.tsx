@@ -773,11 +773,16 @@ const SHOOT: Record<string, string> = { clip_with_text: 'Short clip with text on
 const FROM: Record<NextIdea['kind'], string> = { winner: 'From a reel that travelled', same_clip: 'From the same clip, two results', comments: 'From your comments', pattern: 'From your trials', subject: 'From a subject that travels' }
 
 // What to film next. Each idea shows the thing in her own account that it rests on.
-function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) => Promise<unknown>; onMore: () => void }) {
+function NextCard({ n, onPlan, onMore }: { n: NextReels; onPlan: (idea: NextIdea) => Promise<unknown>; onMore: () => void }) {
   const [busy, setBusy] = useState<number | 'more' | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const pick = (i: number, idea: NextIdea) => {
     setBusy(i)
-    onPick(`${idea.idea} Open with: “${idea.first_line}”`).catch(() => setBusy(null))
+    setError(null)
+    onPlan(idea).catch((e) => {
+      setBusy(null)
+      setError(e.message)
+    })
   }
   return (
     <section className="jcard" aria-label="Your next reels">
@@ -834,11 +839,12 @@ function NextCard({ n, onPick, onMore }: { n: NextReels; onPick: (text: string) 
               </details>
             )}
             <button className="btn-pill-sm" style={{ marginTop: 10 }} disabled={busy !== null} onClick={() => pick(i, idea)}>
-              {busy === i ? 'Setting up…' : 'Test this idea'}
+              {busy === i ? 'Writing your plan. About 20 seconds…' : 'Plan this reel'}
             </button>
           </div>
         ))}
       </div>
+      <ErrorText error={error} />
       {n.learned.map((l) => (
         <p key={l} className="card-sub">
           {l}
@@ -863,6 +869,7 @@ type Working = {
   usual_views?: number
   subjects: { label: string; reels: number; usual_views: number; lift: number; shares_per_1000: number; saves_per_1000: number; outcome: 'works' | 'avoid' | 'level'; examples: ProofReel[] }[]
   captions: { finding: string; outcome: 'works' | 'avoid'; reels: number; others: number }[]
+  voice?: { sounds_like: string; keep: string[]; sharpen: { what: string; why: string }[]; captions_read: number } | null
 }
 
 // Which subjects and caption habits go with better results, from this creator's own reels.
@@ -922,6 +929,30 @@ function WorkingCard({ w }: { w: Working }) {
               </div>
             ))}
           </div>
+        </>
+      )}
+      {w.voice && (
+        <>
+          <span className="card-label" style={{ marginTop: 16 }}>
+            Your voice
+          </span>
+          <p className="finding-text">{w.voice.sounds_like}</p>
+          <div className="finding-list">
+            {w.voice.keep.map((k) => (
+              <div key={k} className="finding-item">
+                <span className="finding-meta">Keep</span>
+                <p className="finding-text">{k}</p>
+              </div>
+            ))}
+            {w.voice.sharpen.map((x) => (
+              <div key={x.what} className="finding-item">
+                <span className="finding-meta">Sharpen</span>
+                <p className="finding-text">{x.what}</p>
+                {x.why && <span className="finding-meta">{x.why}</span>}
+              </div>
+            ))}
+          </div>
+          <p className="card-sub">From the captions on your {w.voice.captions_read} strongest and weakest reels. Every plan we write for you uses this.</p>
         </>
       )}
       <p className="card-sub">These are patterns in what you’ve already posted, not tested results. A test is how you confirm one.</p>
@@ -1698,11 +1729,11 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         <NextCard
           key={next.data.seen_at}
           n={next.data}
-          onPick={addIdea}
+          onPlan={(idea) => api<{ id: string }>('/me/plans', { body: { idea: idea.idea, first_line: idea.first_line, format: idea.format, why: idea.why } }).then((p) => nav(`/plans/${p.id}`))}
           onMore={() => api('/me/next', { method: 'POST' }).then(() => setTimeout(next.reload, 45000))}
         />
       )}
-      {working.data && working.data.subjects.length + working.data.captions.length > 0 && <WorkingCard w={working.data} />}
+      {working.data && (working.data.subjects.length + working.data.captions.length > 0 || working.data.voice) && <WorkingCard w={working.data} />}
       {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
@@ -1993,7 +2024,114 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
 
 // ---------- one idea: brief, clip, versions, trial reels, results ----------
 
+type Plan = {
+  id: string
+  idea: string
+  first_line: string
+  format: 'clip_with_text' | 'talking_to_camera' | 'voiceover'
+  why: string | null
+  on_screen: string[]
+  shots: { shot: string; seconds: number; say: string }[]
+  seconds: number
+  caption: string
+  caption_short: string | null
+  ask: string | null
+  sound: string | null
+  voice_used: string[]
+}
+
+function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false)
+  const copy = () =>
+    navigator.clipboard.writeText(text).then(() => {
+      setDone(true)
+      setTimeout(() => setDone(false), 1800)
+    })
+  return (
+    <button type="button" className="btn-pill-sm" style={{ marginTop: 10, alignSelf: 'flex-start' }} onClick={copy}>
+      {done ? 'Copied' : label}
+    </button>
+  )
+}
+
+// Everything needed to make one reel in Instagram: the words on screen, what to film, what to write.
+function PlanPage() {
+  const { id } = useParams()
+  const { data: p, error } = useLoad(() => api<Plan>(`/plans/${id}`), [id])
+  const [short, setShort] = useState(false)
+  if (!p)
+    return (
+      <Flow back="/" title="Your plan">
+        <ErrorText error={error} />
+      </Flow>
+    )
+  const caption = short && p.caption_short ? p.caption_short : p.caption
+  return (
+    <Flow back="/" title={p.idea} sub={`${SHOOT[p.format]} · about ${p.seconds} seconds`}>
+      {p.why && (
+        <div className="scard">
+          <span className="card-label">Why this reel</span>
+          <p className="next-text">{p.why}</p>
+        </div>
+      )}
+      <div className="scard card-highlight">
+        <span className="card-label">1. Words on screen</span>
+        <div className="finding-list">
+          {p.on_screen.map((t, i) => (
+            <div key={t} className="finding-item">
+              <span className="finding-meta">{i === 0 ? 'Opens with' : `Then`}</span>
+              <p className="finding-text">{t}</p>
+              <CopyButton text={t} />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="scard">
+        <span className="card-label">2. What to film</span>
+        <div className="finding-list">
+          {p.shots.map((s, i) => (
+            <div key={i} className="finding-item">
+              <span className="finding-meta">
+                Shot {i + 1} · {s.seconds} seconds
+              </span>
+              <p className="finding-text">{s.shot}</p>
+              {s.say && <p className="creative-fix">Say: “{s.say}”</p>}
+            </div>
+          ))}
+        </div>
+        {p.sound && <p className="card-sub">Sound: {p.sound}</p>}
+      </div>
+      <div className="scard">
+        <span className="card-label">3. Your caption</span>
+        <p className="next-text" style={{ whiteSpace: 'pre-wrap' }}>
+          {caption}
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <CopyButton text={caption} label="Copy caption" />
+          {p.caption_short && (
+            <button type="button" className="btn-pill-sm" style={{ marginTop: 10 }} onClick={() => setShort(!short)}>
+              {short ? 'Show the full one' : 'Show a shorter one'}
+            </button>
+          )}
+        </div>
+        {p.ask && <p className="card-sub">End by asking: {p.ask}</p>}
+        <p className="card-sub">
+          Written in your voice from your strongest captions{p.voice_used.length > 0 ? `, with this applied: ${p.voice_used.join('; ').toLowerCase()}` : ''}. Change anything that doesn’t sound like you, and fill in anything in [square brackets].
+        </p>
+      </div>
+      <div className="scard">
+        <span className="card-label">4. Post it</span>
+        <p className="next-text">Make it in Instagram and post it as a trial reel. We’ll pick it up and tell you how it did against your usual.</p>
+        <Link to={`/concepts/${p.id}`} className="btn-pill-sm" style={{ marginTop: 12, alignSelf: 'flex-start' }}>
+          Or test several openings in the app
+        </Link>
+      </div>
+    </Flow>
+  )
+}
+
 type ConceptDetail = Concept & {
+  has_plan?: boolean
   briefs: { id: string; format: string }[]
   tests: { id: string; brief_id: string; round_number: number; status: string }[]
 }
@@ -2019,6 +2157,11 @@ function ConceptPage() {
     <Flow back="/ideas" title={data?.idea ?? 'Your idea'} corner={stepTag(1)}>
       <ErrorText error={error} />
       <Steps now={1} />
+      {data?.has_plan && (
+        <Link to={`/plans/${id}`} className="btn-pill-sm" style={{ alignSelf: 'flex-start' }}>
+          Open your plan for this reel
+        </Link>
+      )}
       <div className="scard card-highlight">
         <span className="card-label">{won ? 'Stretch this winner' : 'Get a filming brief'}</span>
         <p className="next-text">
@@ -3682,6 +3825,7 @@ function Root() {
         <Route path="/schedule" element={<SchedulePage />} />
         <Route path="/settings" element={<SettingsPage me={me} reloadMe={loadMe} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
+        <Route path="/plans/:id" element={<PlanPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />
       </Routes>

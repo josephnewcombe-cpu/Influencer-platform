@@ -268,6 +268,8 @@ class Concept(Base):
     idea: Mapped[str] = mapped_column(Text)
     hypothesis_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("audience_hypothesis.id", ondelete="SET NULL"))
     status: Mapped[ConceptStatus] = mapped_column(_enum(ConceptStatus), default=ConceptStatus.ACTIVE)
+    # On-screen words, shot list and caption for making this reel. See app.services.plans.
+    plan: Mapped[dict | None] = mapped_column(JSONType)
     created_at: Mapped[datetime] = _created()
 
     creator: Mapped[Creator] = relationship(back_populates="concepts")

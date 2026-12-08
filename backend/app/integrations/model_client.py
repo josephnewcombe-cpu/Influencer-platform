@@ -31,6 +31,8 @@ PROMPT_VERSIONS = {
     "creative_audit": "creative-v1",
     "next_reels": "next-v1",
     "group_topics": "topics-v1",
+    "voice_profile": "voice-v1",
+    "content_plan": "plan-v1",
 }
 
 
@@ -78,6 +80,10 @@ class ModelClient(Protocol):
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
     def group_topics(self, *, topics: list[str], n: int) -> ModelResult: ...
+    def voice_profile(self, *, strong: list[str], weak: list[str]) -> ModelResult: ...
+    def content_plan(
+        self, *, idea, first_line, fmt, why, voice, examples, usual_length, viewer, goal
+    ) -> ModelResult: ...
     def next_reels(
         self,
         *,
@@ -293,6 +299,27 @@ class FakeModelClient:
                 }
             )
         return self._r({"about": f"Reels about {topics[0]}", "steady": ["You post to camera"], "issues": issues})
+
+    def voice_profile(self, *, strong, weak):
+        return self._r(
+            {
+                "sounds_like": "Short, plain and direct.",
+                "keep": ["You open on the point"],
+                "sharpen": [{"what": "Start with what happened to you", "why": f"{len(strong)} strong captions do"}],
+            }
+        )
+
+    def content_plan(self, *, idea, first_line, fmt, why, voice, examples, usual_length, viewer, goal):
+        return self._r(
+            {
+                "on_screen": [first_line, "Here is what changed"],
+                "shots": [{"shot": f"You, close up, for: {idea[:40]}", "seconds": 7, "say": ""}],
+                "caption": f"{idea} Tell me if this is you.",
+                "caption_short": idea,
+                "ask": "Ask them to comment",
+                "sound": "Quiet music",
+            }
+        )
 
     def group_topics(self, *, topics, n):
         groups: dict[str, list[int]] = {}

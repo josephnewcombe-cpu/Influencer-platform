@@ -159,6 +159,7 @@ def captions(reels: list[dict]) -> list[dict]:
 
 
 def review(session: Session, creator: Creator, model: ModelClient, now: datetime | None = None) -> dict | None:
+    from app.services import plans
     from app.services.nextup import _reels
 
     now = now or datetime.now(UTC)
@@ -171,6 +172,7 @@ def review(session: Session, creator: Creator, model: ModelClient, now: datetime
         "reels": len(reels),
         "subjects": subjects(session, creator, model, reels, usual),
         "captions": captions(reels),
+        "voice": plans.voice(session, creator, model, reels),
         "seen_at": now.isoformat(),
     }
     creator.working = out

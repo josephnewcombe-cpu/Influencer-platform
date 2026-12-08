@@ -380,6 +380,89 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
         return self._result(out or {}, usage)
 
+    def voice_profile(self, *, strong, weak):
+        def block(caps):
+            return "\n".join(f"- {c!r}" for c in caps)
+
+        prompt = (
+            "Below are captions one Instagram creator wrote. The first set is from their reels that travelled "
+            "furthest, the second from the ones that travelled least. Describe how this person writes and what "
+            "separates the two sets, so that new captions can be written in their voice at its best.\n"
+            "sounds_like: one sentence, under twenty-five words, describing the voice as a friend would (how it "
+            "feels to read, sentence length, how personal it is).\n"
+            "keep: up to four habits of theirs that show up in the stronger set and should stay. Be concrete "
+            "about the writing: how they open, rhythm, line breaks, the words they reach for, how they end.\n"
+            "sharpen: up to three changes that would move their weaker captions toward their stronger ones. "
+            "what is the change in under fifteen words, phrased as something to do. why says in one sentence "
+            "what in the two sets shows it. Only include a change the captions themselves support; fewer is "
+            "fine, and none is fine if the two sets read alike.\n"
+            "Rules: this is about their own voice, never about sounding like someone else. Do not suggest "
+            "hashtags, emoji or length changes unless the two sets clearly differ on them. Write to the creator "
+            "as 'you', in plain words, with no marketing terms.\n\n"
+            f"Captions from reels that travelled furthest:\n{block(strong)}\n\n"
+            f"Captions from reels that travelled least:\n{block(weak)}"
+        )
+        schema = _obj({"sounds_like": STR, "keep": _arr(STR), "sharpen": _arr(_obj({"what": STR, "why": STR}))})
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.2)
+        return self._result(out or {}, usage)
+
+    def content_plan(self, *, idea, first_line, fmt, why, voice, examples, usual_length, viewer, goal):
+        how = {
+            "clip_with_text": "a short silent clip of the creator doing something ordinary, with the words on "
+            "screen and music under it. Usually one shot, six to ten seconds; two shots at most.",
+            "talking_to_camera": "the creator talking to the camera. Break what they say into short beats, one "
+            "shot per beat, and keep the whole thing under forty-five seconds.",
+            "voiceover": "everyday clips with the creator's voice over them. Three to five shots.",
+        }[fmt]
+        style = "\n".join(f"- {c!r}" for c in examples) or "(none yet: keep it simple and conversational)"
+        notes = []
+        if voice.get("sounds_like"):
+            notes.append(f"How they write: {voice['sounds_like']}")
+        if voice.get("keep"):
+            notes.append("Habits to keep: " + "; ".join(voice["keep"]))
+        if voice.get("sharpen"):
+            notes.append("Apply these improvements: " + "; ".join(s["what"] for s in voice["sharpen"]))
+        prompt = (
+            "Write everything a small Instagram creator needs to make one reel today and post it themselves in "
+            "Instagram.\n"
+            f"The reel: {idea!r}. The words that open it on screen, fixed and not to be changed: {first_line!r}.\n"
+            f"Why this reel: {why or 'it fits what has worked for them'}\n"
+            f"How to shoot it: {how}\n"
+            f"Who it is for: {viewer or 'their usual viewers'}. What they want most: {goal}.\n"
+            + "\n".join(notes)
+            + "\n\non_screen: the text overlays in the order they appear, one to four of them, each under ninety "
+            "characters. The first is the fixed opening, word for word. The rest carry the thought on and land "
+            "it; do not pad.\n"
+            "shots: the shot list in order. shot says what to film in one plain sentence that someone holding "
+            "a phone can follow (where they are, what they are doing, how close), using ordinary moments at home "
+            "or out and about, never anything that needs equipment or another person. seconds is how long it "
+            "runs. say is what they say aloud in that shot, in their own words, or empty if nothing is spoken.\n"
+            f"caption: the caption, written the way this creator writes. Their captions usually run to about "
+            f"{usual_length} characters, so write to roughly that length, with their line breaks and rhythm. Open "
+            "with a first line that could stand alone. Do not repeat the on-screen text word for word.\n"
+            "caption_short: a two or three sentence version of the same caption.\n"
+            "ask: the one thing to ask viewers to do at the end, as a line they could use, in their voice.\n"
+            "sound: one short suggestion for sound, such as the kind of music, or 'your voice only'.\n"
+            "Rules: it must sound like the same person who wrote the captions below, at their best; copy their "
+            "rhythm, sentence length and punctuation, and reuse none of their sentences. Do not invent facts, "
+            "events, people or numbers about their life: where the caption needs a personal detail they have not "
+            "given, write it so they can drop their own in, using square brackets like [what happened]. Use "
+            "hashtags and emoji only if their captions do. No marketing words. Nothing about their appearance.\n\n"
+            f"Captions from their strongest reels, for voice:\n{style}"
+        )
+        schema = _obj(
+            {
+                "on_screen": _arr(STR),
+                "shots": _arr(_obj({"shot": STR, "seconds": INT, "say": STR})),
+                "caption": STR,
+                "caption_short": STR,
+                "ask": STR,
+                "sound": STR,
+            }
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
+        return self._result(out or {}, usage)
+
     def group_topics(self, *, topics, n):
         numbered = "\n".join(f"{i}: {t}" for i, t in enumerate(topics))
         prompt = (
