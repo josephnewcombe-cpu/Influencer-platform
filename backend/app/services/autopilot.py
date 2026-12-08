@@ -43,9 +43,7 @@ def ready_to_read(session: Session, test: Test) -> bool:
     """Every version has either gone out and been measured at 72 hours, or will never go out."""
     attempts = list(
         session.scalars(
-            select(PublishAttempt)
-            .join(Variant)
-            .where(Variant.test_id == test.id, PublishAttempt.purpose == "test")
+            select(PublishAttempt).join(Variant).where(Variant.test_id == test.id, PublishAttempt.purpose == "test")
         )
     )
     if not attempts or any(a.status not in SETTLED for a in attempts):

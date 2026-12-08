@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.tags import VOCABULARY, VOCABULARY_VERSION, validate_tags
@@ -75,6 +76,29 @@ class ModelClient(Protocol):
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
+
+
+def input_fingerprint(purpose: str, *parts) -> str:
+    """A short hash of everything a model call reads, plus its prompt version."""
+    h = hashlib.sha256(PROMPT_VERSIONS[purpose].encode())
+    for part in parts:
+        h.update(b"\x1f")
+        h.update(repr(part).encode())
+    return h.hexdigest()[:32]
+
+
+def same_as_last_call(session: Session, creator_id, purpose: str, fingerprint: str) -> bool:
+    """True if the creator's most recent call for this purpose read exactly the same input.
+
+    Lets background jobs skip a call whose answer cannot have changed, for example re-reading
+    comments when no new ones have arrived."""
+    last = session.scalar(
+        select(ModelCall.input_refs)
+        .where(ModelCall.creator_id == creator_id, ModelCall.purpose == purpose)
+        .order_by(ModelCall.created_at.desc())
+        .limit(1)
+    )
+    return bool(last) and last.get("fingerprint") == fingerprint
 
 
 def logged_call(

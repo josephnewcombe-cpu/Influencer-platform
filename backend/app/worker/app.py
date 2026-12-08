@@ -185,7 +185,10 @@ def creative_audit(creator_id: str) -> int:
 
 @app.task(queue="analyse")
 def detect_audiences(creator_id: str) -> int:
-    """Group recent comments by who is speaking and update the audience hypotheses."""
+    """Group recent comments by who is speaking and update the audience hypotheses.
+
+    This runs after every account refresh (four times a day) and every verdict, so the model is
+    only asked again when the comments, hypotheses or ideas it would read have changed."""
     from app.models import Creator
     from app.services.audience import detect_audiences as _detect
     from app.services.themes import detect_themes
@@ -193,12 +196,12 @@ def detect_audiences(creator_id: str) -> int:
     _, _, model, _ = _deps()
     with unit_of_work() as s:
         creator = s.get(Creator, uuid.UUID(creator_id))
-        n = len(_detect(s, creator, model)) if creator else 0
+        n = len(_detect(s, creator, model, only_if_changed=True)) if creator else 0
     try:  # what viewers say, separately, so a failure here never loses the audience update
         with unit_of_work() as s:
             creator = s.get(Creator, uuid.UUID(creator_id))
             if creator:
-                detect_themes(s, creator, model)
+                detect_themes(s, creator, model, only_if_changed=True)
     except Exception:
         log.exception("could not read comment themes for %s", creator_id)
     return n
