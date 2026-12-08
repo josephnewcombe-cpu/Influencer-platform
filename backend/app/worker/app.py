@@ -69,6 +69,7 @@ def publish_due(timestamp: int) -> int:
 @app.periodic(cron="*/10 * * * *")
 @app.task(queue="collect", queueing_lock="collect_due")
 def collect_due(timestamp: int) -> int:
+    from app.services import moments
     from app.services.autopilot import read_finished_tests
     from app.services.collector import run_collector
 
@@ -77,6 +78,12 @@ def collect_due(timestamp: int) -> int:
         n = run_collector(s, ig, cipher)
     with unit_of_work() as s:
         read_finished_tests(s, model)
+    if n:  # fresh numbers: see whether any of them is good news
+        try:
+            with unit_of_work() as s:
+                moments.scan_all(s)
+        except Exception:
+            log.exception("could not look for good news")
     return n
 
 
@@ -90,6 +97,14 @@ def ingest_account(account_id: str) -> int:
         acct = s.get(IgAccount, uuid.UUID(account_id))
         new = ingest_back_catalogue(s, acct, ig, cipher, model)
         creator_id = str(acct.creator_id)
+    try:
+        from app.models import Creator
+        from app.services import moments
+
+        with unit_of_work() as s:
+            moments.scan(s, s.get(Creator, uuid.UUID(creator_id)))
+    except Exception:
+        log.exception("could not look for good news for %s", creator_id)
     detect_audiences.defer(creator_id=creator_id)
     tag_account.defer(account_id=account_id)
     return new

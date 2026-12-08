@@ -1120,3 +1120,11 @@ a.stage-item { text-decoration: none; }
 .when-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .btn-pill-outline svg { width: 16px; height: 16px; flex-shrink: 0; }
 label.btn-pill-outline { box-sizing: border-box; }
+
+/* Good news: same card, warm border, and a single small pop when it arrives. */
+.card-win { border-color: var(--accent-star); animation: win-pop 420ms cubic-bezier(.2,.9,.3,1.3) both; }
+.card-win .tag-best { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
+.card-win .tag-best svg { animation: win-star 900ms ease-out 250ms both; }
+@keyframes win-pop { from { transform: translateY(8px) scale(.97); } to { transform: none; } }
+@keyframes win-star { 0% { transform: scale(.4) rotate(-40deg); } 60% { transform: scale(1.35) rotate(8deg); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .card-win, .card-win .tag-best svg { animation: none; } }

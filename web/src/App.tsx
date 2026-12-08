@@ -1165,12 +1165,15 @@ function TrialNote({ me }: { me: Me }) {
   )
 }
 
+type Win = { id: string; title: string; body: string; path: string }
+
 function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
+  const wins = useLoad(() => api<Win[]>('/me/wins'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
   const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
@@ -1217,6 +1220,29 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       <TrialNote me={me} />
+      {wins.data?.slice(0, 1).map((w) => (
+        <section key={w.id} className="jcard card-win" aria-label="Good news">
+          <span className="tag tag-best">
+            <Line width="12" height="12">{STAR}</Line>
+            Good news
+          </span>
+          <h2 className="card-title" style={{ fontSize: 22, lineHeight: '28px' }}>
+            {w.title}
+          </h2>
+          <p className="card-sub">{w.body}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {w.path !== '/' && (
+              <Link to={w.path} className="btn-pill-sm">
+                <span>Take a look</span>
+                {ARROW}
+              </Link>
+            )}
+            <button className="btn-pill-sm" onClick={() => api(`/alerts/${w.id}/resolve`, { method: 'POST' }).then(wins.reload)}>
+              {(wins.data?.length ?? 0) > 1 ? 'Nice, show the next' : 'Nice'}
+            </button>
+          </div>
+        </section>
+      ))}
       {needsYou.map((c) => (
         <Link key={c.id} to={c.to} className="jcard card-highlight" style={{ textDecoration: 'none' }}>
           <span className="card-label">Waiting for you</span>

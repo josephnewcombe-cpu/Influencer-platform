@@ -48,7 +48,19 @@ from app.models import (
     Variant,
     Verdict,
 )
-from app.services import accounts, audience, backtest, builder, growth, patterns, publisher, remix, themes, verdicts
+from app.services import (
+    accounts,
+    audience,
+    backtest,
+    builder,
+    growth,
+    moments,
+    patterns,
+    publisher,
+    remix,
+    themes,
+    verdicts,
+)
 from app.services.verdicts import _snapshot, _value
 from app.worker import jobs
 
@@ -980,10 +992,25 @@ def my_verdicts(creator: Creator = Depends(current_creator), session: Session = 
 def my_alerts(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     rows = session.scalars(
         select(Alert)
-        .where(Alert.creator_id == creator.id, Alert.resolved_at.is_(None))
+        .where(Alert.creator_id == creator.id, Alert.resolved_at.is_(None), Alert.kind != moments.KIND)
         .order_by(Alert.created_at.desc())
     )
     return [_row(a, "id", "kind", "message", "context", "created_at") for a in rows]
+
+
+@router.get("/me/wins")
+def my_wins(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Good news not yet dismissed: a reel taking off, a jump in followers, a milestone."""
+    rows = session.scalars(
+        select(Alert)
+        .where(Alert.creator_id == creator.id, Alert.kind == moments.KIND, Alert.resolved_at.is_(None))
+        .order_by(Alert.created_at.desc())
+        .limit(3)
+    )
+    return [
+        {"id": a.id, "title": a.context.get("title"), "body": a.message, "path": a.context.get("path", "/")}
+        for a in rows
+    ]
 
 
 @router.post("/alerts/{alert_id}/resolve", status_code=204)
