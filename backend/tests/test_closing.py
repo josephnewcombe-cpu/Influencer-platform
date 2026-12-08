@@ -170,3 +170,36 @@ def test_more_wording_options_lean_on_what_the_creator_chose(session, fake_ig, c
     out = more_options(v.id, OptionsIn(kind="hook", nudge="shorter"), creator, session)
     assert len(out["options"]) == 4 and len(set(out["options"])) == 4
     assert v.recipe == before  # suggesting changes nothing until the creator saves
+
+
+def test_timing_groups_reels_by_when_they_went_out():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.services import numbers
+
+    class NoTags:
+        def scalar(self, *_):
+            return None
+
+    def reel(day, hour, value):
+        when = datetime(2026, 11, day, hour, tzinfo=UTC)
+        return {
+            "value": value,
+            "post": SimpleNamespace(id=(day, hour), variant_id=None, is_trial=False, published_at=when),
+        }
+
+    # Two weeks with one reel each do worse than two weeks with two; evenings beat mornings.
+    rows = [
+        reel(2, 8, 0.004),
+        reel(9, 8, 0.006),
+        reel(16, 19, 0.012),
+        reel(18, 19, 0.010),
+        reel(23, 19, 0.014),
+        reel(25, 8, 0.008),
+    ]
+    out = numbers._timing(NoTags(), rows, "Europe/London")
+    parts = {g["label"]: g for g in out["daypart"]}
+    assert parts["Evening"]["reels"] == 3 and parts["Evening"]["value"] > parts["Morning"]["value"]
+    assert [g["label"] for g in out["often"]] == ["1 reel a week", "2 reels a week"] and out["often_link"] > 0
+    assert out["enough"] is False and numbers._daypart(2) == "Night"

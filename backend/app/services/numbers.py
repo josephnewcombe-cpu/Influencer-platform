@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import statistics
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,6 +27,7 @@ from app.models import (
     VerdictCall,
 )
 from app.services import moments, publisher, themes
+from app.services.growth import rank_correlation
 from app.services.verdicts import _snapshot
 
 PERIODS = (7, 30, 90)
@@ -109,6 +111,74 @@ def _community(session: Session, creator: Creator, accts: list[IgAccount]) -> di
                     "country": _shares(got.get("country"), 3, everyone),
                 }
     return out
+
+
+DAYPARTS = (("Morning", 5, 11), ("Afternoon", 11, 17), ("Evening", 17, 22), ("Night", 22, 29))
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+ENOUGH_REELS = 15  # below this, timing is a hint and the screen says so
+
+
+def _daypart(hour: int) -> str:
+    return next(name for name, start, end in DAYPARTS if start <= (hour if hour >= 5 else hour + 24) < end)
+
+
+def _timing(session: Session, rows: list[dict], tz_name: str) -> dict | None:
+    """When the creator's own reels went out, and how they did by time of day, weekday, how often
+    they post, and time of day together with format. Averages with counts: a lead, not proof."""
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("Europe/London")
+    own = [r for r in rows if r["value"] is not None and r["post"].variant_id is None and not r["post"].is_trial]
+    if len(own) < 4:
+        return None
+
+    def table(key, order=None, keep=MIN_GROUP) -> list[dict]:
+        by: dict[str, list[float]] = {}
+        for r in own:
+            if (k := key(r)) is not None:
+                by.setdefault(k, []).append(r["value"])
+        out = [{"label": k, "reels": len(v), "value": statistics.mean(v)} for k, v in by.items() if len(v) >= keep]
+        return sorted(out, key=(lambda g: order.index(g["label"])) if order else (lambda g: -g["value"]))
+
+    local = {r["post"].id: r["post"].published_at.astimezone(tz) for r in own}
+    formats = {}
+    for r in own:
+        ts = session.scalar(select(TagSet).where(TagSet.post_id == r["post"].id).order_by(TagSet.created_at.desc()))
+        label = ((ts.tags if ts else None) or {}).get("format")
+        formats[r["post"].id] = label.replace("_", " ") if label and label != "other" else None
+
+    def part(r):
+        return _daypart(local[r["post"].id].hour)
+
+    def combo(r):
+        fmt = formats[r["post"].id]
+        return f"{fmt.capitalize()} in the {part(r).lower()}" if fmt else None
+
+    # How often: weeks grouped by how many reels went out in them.
+    weeks: dict[tuple, list[float]] = {}
+    for r in own:
+        weeks.setdefault(tuple(local[r["post"].id].isocalendar()[:2]), []).append(r["value"])
+    pace: dict[str, list[float]] = {}
+    for vals in weeks.values():
+        label = "1 reel a week" if len(vals) == 1 else "2 reels a week" if len(vals) == 2 else "3 or more a week"
+        pace.setdefault(label, []).append(statistics.mean(vals))
+    order = ["1 reel a week", "2 reels a week", "3 or more a week"]
+    often = [{"label": k, "weeks": len(pace[k]), "value": statistics.mean(pace[k])} for k in order if k in pace]
+    link = None
+    if len(weeks) >= 4:
+        link = rank_correlation([float(len(v)) for v in weeks.values()], [statistics.mean(v) for v in weeks.values()])
+
+    return {
+        "reels": len(own),
+        "enough": len(own) >= ENOUGH_REELS,
+        "timezone": str(tz),
+        "daypart": table(part, order=[d[0] for d in DAYPARTS]),
+        "weekday": table(lambda r: WEEKDAYS[local[r["post"].id].weekday()], order=list(WEEKDAYS)),
+        "often": often if len(often) > 1 else [],
+        "often_link": link,
+        "combo": table(combo)[:3],
+    }
 
 
 def _first_line(caption: str | None) -> str | None:
@@ -206,4 +276,5 @@ def summary(session: Session, creator: Creator, days: int = 30, now: datetime | 
         "tests": {"run": run, "winners": winners, "lift": statistics.mean(lifts) if lifts else None},
         "trial": {"reels": len(trial), "reach": sum(r["reach"] for r in trial)},
         "community": _community(session, creator, live),
+        "timing": _timing(session, rows, next((a.timezone for a in live), "Europe/London")),
     }

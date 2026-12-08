@@ -2358,6 +2358,7 @@ type Numbers = {
   works: { opening: Group[]; format: Group[] }
   tests: { run: number; winners: number; lift: number | null }
   trial: { reels: number; reach: number }
+  timing: null | { reels: number; enough: boolean; timezone: string; daypart: Group[]; weekday: Group[]; often: { label: string; weeks: number; value: number }[]; often_link: number | null; combo: Group[] }
   community: null | { said: { kind: string; label: string; comments: number }[]; read_on: string | null; followers: Crowd | null; engaged: Crowd | null }
 }
 type Share = { label: string; share: number }
@@ -2499,21 +2500,24 @@ function NumbersPage({ me }: { me: Me }) {
   const count = (k: string) => f?.markers.filter((m) => m.kind === k).length ?? 0
   const top = Math.max(n?.usual ?? 0, ...(n?.reels.map((r) => r.value) ?? [])) * 1.1 || 1
   const active = n?.reels.find((r) => r.id === picked) ?? n?.best[0]
-  const bars = (groups: Group[]) => {
-    const most = Math.max(...groups.map((g) => g.value), n?.usual ?? 0) || 1
+  const bars = (groups: Group[], unit = 'reels') => {
+    const best = Math.max(...groups.map((g) => g.value))
+    const most = Math.max(best, n?.usual ?? 0) || 1
     return (
       <div className="compare-list">
-        {groups.map((g, i) => (
+        {groups.map((g) => (
           <div key={g.label} className="bar-row">
             <div className="bar-row-head">
               <div className="bar-row-left">
                 <span className="bar-row-name">{g.label}</span>
-                <span className="bar-row-count">· {g.reels} reels</span>
+                <span className="bar-row-count">
+                  · {g.reels} {g.reels === 1 ? unit.replace(/s$/, '') : unit}
+                </span>
               </div>
               <span className="bar-row-val">{show(g.value)}</span>
             </div>
             <div className="bar-track">
-              <div className={`bar-fill ${i === 0 ? 'is-top' : ''}`} style={{ width: `${Math.max(3, (g.value / most) * 100)}%` }} />
+              <div className={`bar-fill ${g.value === best ? 'is-top' : ''}`} style={{ width: `${Math.max(3, (g.value / most) * 100)}%` }} />
             </div>
           </div>
         ))}
@@ -2738,6 +2742,68 @@ function NumbersPage({ me }: { me: Me }) {
                     {bars(n.works.format)}
                   </>
                 )}
+              </section>
+            )}
+
+            {n.timing && (n.timing.daypart.length > 0 || n.timing.weekday.length > 0) && (
+              <section className="card" aria-label="When you post">
+                <div className="card-header-row">
+                  <span className="card-label">When you post</span>
+                  <span className="tag tag-learn">
+                    <Line>{STAR}</Line>
+                    {n.timing.enough ? 'Learn' : 'Early hint'}
+                  </span>
+                </div>
+                <h2 className="card-title">
+                  {(() => {
+                    const best = [...n.timing.daypart].sort((a, b) => b.value - a.value)[0]
+                    const day = [...n.timing.weekday].sort((a, b) => b.value - a.value)[0]
+                    return best && n.timing.daypart.length > 1 ? `Your ${best.label.toLowerCase()} reels do best${day && n.timing.weekday.length > 1 ? `, and ${day.label}s lead the week` : ''}` : day && n.timing.weekday.length > 1 ? `${day.label}s lead your week so far` : 'Not enough spread in your posting times to compare yet'
+                  })()}
+                </h2>
+                <p className="card-sub">
+                  {isWatch ? 'Average share of the reel watched' : `Average ${word} per 1,000 reached`}, from {n.timing.reels} of your own reels.{' '}
+                  {n.timing.enough ? 'Times and content move together, so treat this as a strong lead.' : 'That’s few enough for luck to play a part, so treat it as a hint until you’ve posted more.'}
+                </p>
+                {n.timing.daypart.length > 0 && (
+                  <>
+                    <span className="group-sublabel is-first" style={{ marginTop: 16 }}>
+                      By time of day
+                    </span>
+                    {bars(n.timing.daypart)}
+                  </>
+                )}
+                {n.timing.weekday.length > 0 && (
+                  <>
+                    <div className="divider" />
+                    <span className="group-sublabel">By day of the week</span>
+                    {bars(n.timing.weekday)}
+                  </>
+                )}
+                {n.timing.often.length > 0 && (
+                  <>
+                    <div className="divider" />
+                    <span className="group-sublabel">By how often you post</span>
+                    {bars(n.timing.often.map((o) => ({ label: o.label, reels: o.weeks, value: o.value })), 'weeks')}
+                    {n.timing.often_link != null && (
+                      <p className="empty-note">
+                        {Math.abs(n.timing.often_link) < 0.3
+                          ? 'So far, posting more or less often hasn’t changed how each reel does.'
+                          : n.timing.often_link > 0
+                            ? 'So far, your busier weeks have also been your better weeks per reel.'
+                            : 'So far, each reel has done better in weeks when you posted less.'}
+                      </p>
+                    )}
+                  </>
+                )}
+                {n.timing.combo.length > 0 && n.timing.daypart.length > 1 && (
+                  <>
+                    <div className="divider" />
+                    <span className="group-sublabel">Content and time together</span>
+                    {bars(n.timing.combo)}
+                  </>
+                )}
+                <p className="empty-note">Times are in your time zone ({n.timing.timezone.replace('_', ' ')}). Trial reels are left out, because they go to people who don’t follow you.</p>
               </section>
             )}
 
