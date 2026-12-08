@@ -347,10 +347,7 @@ class GeminiModelClient:
         if voice.get("note"):
             lines.append(f"How they describe their own voice: {voice['note']!r}. Follow this above all.")
         if voice.get("chosen"):
-            lines.append(
-                "Wording they approved before (a strong guide):\n- "
-                + "\n- ".join(voice["chosen"])
-            )
+            lines.append("Wording they approved before (a strong guide):\n- " + "\n- ".join(voice["chosen"]))
         if voice.get("captions"):
             lines.append("Their past captions:\n- " + "\n- ".join(c[:300] for c in voice["captions"]))
         if voice.get("viewer"):
