@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # Publishing policy (see the API findings doc).
     planned_daily_post_limit: int = 50
     trial_min_followers: int = 200
+    # Verdicts reach the creator as soon as the 72-hour numbers are in. Turn off to hold each
+    # one for a reviewer to release by hand.
+    verdict_auto_release: bool = True
 
     @property
     def is_prod(self) -> bool:

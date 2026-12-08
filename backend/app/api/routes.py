@@ -6,12 +6,12 @@ import datetime as dt
 import re
 import statistics
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import current_creator, end_session, is_reviewer, require_reviewer
@@ -32,6 +32,7 @@ from app.models import (
     ClipStatus,
     Concept,
     Creator,
+    FollowerDay,
     Goal,
     HypothesisSource,
     HypothesisStatus,
@@ -40,8 +41,10 @@ from app.models import (
     Post,
     PublishAttempt,
     Slot,
+    SnapshotAge,
     TagSet,
     Test,
+    TestStatus,
     Variant,
     Verdict,
 )
@@ -178,7 +181,12 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
     return {
         **_row(creator, "id", "email", "display_name", "goal", "mode", "onboarding"),
         "reviewer": is_reviewer(creator),
-        "instagram": None if acct is None else _row(acct, "username", "followers_count", "trial_eligible"),
+        "instagram": None
+        if acct is None
+        else {
+            **_row(acct, "username", "followers_count", "trial_eligible"),
+            "trial_min_followers": get_settings().trial_min_followers,
+        },
     }
 
 
@@ -447,7 +455,8 @@ def my_content(creator: Creator = Depends(current_creator), session: Session = D
                     "test_id": str(test.id),
                 }
         out.append(row)
-    return {"lead_metric": metric.value, "reels": out}
+    usual = [r["value"] for r in out if r["value"] is not None and not r["ours"]]
+    return {"lead_metric": metric.value, "usual": statistics.median(usual) if usual else None, "reels": out}
 
 
 # --- Concepts, briefs, clips -----------------------------------------------------------------
@@ -471,6 +480,53 @@ def list_concepts(creator: Creator = Depends(current_creator), session: Session 
         latest = session.scalar(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at.desc()))
         out.append({**_row(c, "id", "idea", "status"), "test_status": latest.status.value if latest else None})
     return out
+
+
+IDEA_STAGES = ("needs_filming", "ready_to_post", "testing", "finished")
+
+
+def _idea_stage(session: Session, c: Concept, now: datetime) -> dict:
+    """Where one idea has got to, in the creator's words, and the screen that moves it on."""
+    test = session.scalar(select(Test).where(Test.concept_id == c.id).order_by(Test.created_at.desc()))
+    brief = session.scalar(select(Brief).where(Brief.concept_id == c.id).order_by(Brief.created_at.desc()))
+    if test is None or (brief and brief.created_at > test.created_at):
+        if brief is None:
+            return {"stage": "needs_filming", "note": "Get a filming brief", "to": f"/concepts/{c.id}"}
+        return {"stage": "needs_filming", "note": "Brief ready", "to": f"/briefs/{brief.id}"}
+    to = f"/tests/{test.id}"
+    n = session.scalar(select(func.count()).select_from(Variant).where(Variant.test_id == test.id)) or 0
+    if test.status is TestStatus.BUILDING:
+        return {"stage": "ready_to_post", "note": f"{n} versions waiting for your OK", "to": to}
+    if test.status is TestStatus.PAUSED:
+        return {"stage": "testing", "note": "Paused. It needs you", "to": to}
+    if test.status is TestStatus.READ:
+        verdict = session.scalar(
+            select(Verdict)
+            .where(Verdict.test_id == test.id, Verdict.released_at.is_not(None))
+            .order_by(Verdict.released_at.desc())
+        )
+        if verdict is None:
+            return {"stage": "testing", "note": "Results being checked", "to": to}
+        note = {"winner": "Winner found", "keep_testing": "No clear winner yet", "pivot": "Time to try something new"}
+        return {"stage": "finished", "note": note[verdict.call.value], "to": to}
+    posts = list(session.scalars(select(Post.published_at).join(Variant).where(Variant.test_id == test.id)))
+    if not posts:
+        nxt = session.scalar(
+            select(func.min(PublishAttempt.scheduled_for)).join(Variant).where(Variant.test_id == test.id)
+        )
+        when = f"First one posts {nxt:%a %-d %b}" if nxt else "Scheduled"
+        return {"stage": "testing", "note": f"{when} · {n} trial reels", "to": to}
+    day = (now - min(posts)).days + 1
+    live = f"{len(posts)} of {n} trial reels live" if len(posts) < n else f"{n} trial reels live"
+    return {"stage": "testing", "note": f"Day {day} · {live}", "to": to}
+
+
+@router.get("/me/ideas")
+def my_ideas(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Every idea, grouped by how far it has got."""
+    now = datetime.now(UTC)
+    rows = session.scalars(select(Concept).where(Concept.creator_id == creator.id).order_by(Concept.created_at.desc()))
+    return [{**_row(c, "id", "idea", "status"), **_idea_stage(session, c, now)} for c in rows]
 
 
 @router.get("/concepts/{concept_id}")
@@ -635,32 +691,101 @@ def complete_clip(
 # --- Tests, variants, schedule -------------------------------------------------------------------
 
 
+def _usual(session: Session, creator_id, metric) -> float | None:
+    """The creator's usual result on their own posts, for comparing a test against."""
+    acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == creator_id)))
+    vals = []
+    for post in session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))):
+        val, _ = _value(metric, _snapshot(session, post), post)
+        if val is not None:
+            vals.append(val)
+    return statistics.median(vals) if vals else None
+
+
 def _test_out(session: Session, test: Test) -> dict:
     out = _row(test, "id", "concept_id", "brief_id", "lead_metric", "round_number", "status", "paused_reason")
+    concept = session.get(Concept, test.concept_id)
+    out["idea"] = concept.idea
+    out["concept_status"] = concept.status.value
     out["variants"] = []
     verdict = session.scalar(
         select(Verdict)
         .where(Verdict.test_id == test.id, Verdict.released_at.is_not(None))
         .order_by(Verdict.released_at.desc())
     )
-    out["verdict"] = verdict and _row(verdict, "id", "call", "confidence", "explanation")
+    out["verdict"] = verdict and {
+        **_row(verdict, "id", "call", "confidence", "explanation"),
+        "winner_variant_id": (verdict.evidence or {}).get("winner_variant_id"),
+        "winner_hook": (verdict.evidence or {}).get("winner", {}).get("hook"),
+        "next_step": (verdict.evidence or {}).get("next_step"),
+    }
     out["text_style"] = None
+    first = last = None
     for v in session.scalars(
         select(Variant).where(Variant.test_id == test.id).order_by(Variant.created_at, Variant.id)
     ):
         out["text_style"] = out["text_style"] or v.recipe.get("text_style", "classic")
         attempt = session.scalar(
             select(PublishAttempt)
-            .where(PublishAttempt.variant_id == v.id)
+            .where(PublishAttempt.variant_id == v.id, PublishAttempt.purpose == "test")
             .order_by(PublishAttempt.scheduled_for.desc())
         )
+        post = session.scalar(select(Post).where(Post.variant_id == v.id).order_by(Post.published_at))
+        result = None
+        if post is not None:
+            first = min(first or post.published_at, post.published_at)
+            last = max(last or post.published_at, post.published_at)
+            snap = _snapshot(session, post, (SnapshotAge.H72, SnapshotAge.D7, SnapshotAge.H24))
+            val, reach = _value(test.lead_metric, snap, post)
+            watched = None
+            if snap and snap.avg_watch_time_ms and post.duration_s:
+                watched = min(1.0, snap.avg_watch_time_ms / 1000 / post.duration_s)
+            result = {
+                "post_id": str(post.id),
+                "permalink": post.permalink,
+                "value": val,
+                "reach": reach if snap else None,
+                "shares": snap.shares if snap else None,
+                "saves": snap.saves if snap else None,
+                "watched": watched,
+                "read_at": snap.age.value if snap else None,
+            }
         out["variants"].append(
             {
                 **_row(v, "id", "kind", "recipe", "render_path", "approved_at"),
                 "preview_url": get_storage().public_url(v.render_path) if v.render_path else None,
                 "publish": None if attempt is None else _row(attempt, "scheduled_for", "status", "as_trial", "error"),
+                "result": result,
             }
         )
+    out["usual"] = _usual(session, concept.creator_id, test.lead_metric) if first else None
+    # New followers on the days the versions were out. Instagram does not say which reel brought them.
+    out["followers_gained"] = None
+    if first:
+        acct_ids = list(session.scalars(select(IgAccount.id).where(IgAccount.creator_id == concept.creator_id)))
+        gains = list(
+            session.scalars(
+                select(FollowerDay.gained).where(
+                    FollowerDay.ig_account_id.in_(acct_ids),
+                    FollowerDay.day >= first.date(),
+                    FollowerDay.day <= (last + timedelta(days=3)).date(),
+                    FollowerDay.gained.is_not(None),
+                )
+            )
+        )
+        out["followers_gained"] = sum(gains) if gains else None
+    out["learned"] = [
+        e.finding
+        for e in session.scalars(select(PlaybookEntry).where(PlaybookEntry.creator_id == concept.creator_id))
+        if str(test.id) in [str(t) for t in (e.supporting_test_ids or [])]
+    ]
+    win = publisher.winner_attempt(session, test)
+    win_post = session.get(Post, win.post_id) if win and win.post_id else None
+    out["winner_post"] = win and {
+        "status": win.status.value,
+        "error": win.error,
+        "permalink": win_post and win_post.permalink,
+    }
     return out
 
 
@@ -788,6 +913,38 @@ def resume(
         raise HTTPException(400, str(exc)) from exc
     session.commit()
     return {"rescheduled": n, "status": test.status.value}
+
+
+@router.delete("/variants/{variant_id}")
+def drop_variant(
+    variant_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """Leave a version out of the test before it is posted. A test needs at least two."""
+    v = _owned(session, Variant, variant_id, creator)
+    test = session.get(Test, v.test_id)
+    if test.status.value != "building":
+        raise HTTPException(400, "This test is already scheduled.")
+    left = session.scalar(select(func.count()).select_from(Variant).where(Variant.test_id == test.id))
+    if left <= 2:
+        raise HTTPException(400, "A test needs at least two versions.")
+    session.delete(v)
+    session.commit()
+    return _test_out(session, test)
+
+
+@router.post("/tests/{test_id}/post-winner")
+def post_winner(
+    test_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """Post the winning version as an ordinary reel, so the creator's followers see it."""
+    test = _owned(session, Test, test_id, creator)
+    try:
+        publisher.post_winner(session, test)
+    except publisher.ScheduleError as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    session.commit()
+    return _test_out(session, test)
 
 
 @router.post("/posts/{post_id}/graduated")

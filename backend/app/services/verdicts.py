@@ -99,7 +99,7 @@ def compute_verdict(
     )
     results, test_post_ids = [], set()
     for v in variants:
-        post = session.scalar(select(Post).where(Post.variant_id == v.id))
+        post = session.scalar(select(Post).where(Post.variant_id == v.id).order_by(Post.published_at))
         if post is None:
             continue
         test_post_ids.add(post.id)

@@ -372,6 +372,8 @@ class PublishAttempt(Base):
     variant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("variant.id", ondelete="CASCADE"))
     scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     as_trial: Mapped[bool] = mapped_column(Boolean, default=True)
+    # "test": one of the versions being compared. "winner": the winning version, posted to followers.
+    purpose: Mapped[str] = mapped_column(String(16), default="test", server_default="test")
     container_id: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[PublishStatus] = mapped_column(_enum(PublishStatus), default=PublishStatus.SCHEDULED)
     error_code: Mapped[str | None] = mapped_column(String(64))

@@ -69,11 +69,15 @@ def publish_due(timestamp: int) -> int:
 @app.periodic(cron="*/10 * * * *")
 @app.task(queue="collect", queueing_lock="collect_due")
 def collect_due(timestamp: int) -> int:
+    from app.services.autopilot import read_finished_tests
     from app.services.collector import run_collector
 
-    ig, cipher, _, _ = _deps()
+    ig, cipher, model, _ = _deps()
     with unit_of_work() as s:
-        return run_collector(s, ig, cipher)
+        n = run_collector(s, ig, cipher)
+    with unit_of_work() as s:
+        read_finished_tests(s, model)
+    return n
 
 
 @app.task(queue="ingest")

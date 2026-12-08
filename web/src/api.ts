@@ -92,7 +92,7 @@ export type Me = {
   goal: 'grow' | 'sell' | 'brand'
   mode: 'explore' | 'stretch'
   onboarding: Record<string, string>
-  instagram: null | { username: string; followers_count: number; trial_eligible: string }
+  instagram: null | { username: string; followers_count: number | null; trial_eligible: string; trial_min_followers: number }
 }
 export type Concept = { id: string; idea: string; status: string; test_status?: string | null }
 export type Slot = {
@@ -111,6 +111,7 @@ export type Variant = {
   approved_at: string | null
   preview_url: string | null
   publish: null | { scheduled_for: string; status: string; as_trial: boolean; error: string | null }
+  result: null | { post_id: string; permalink: string | null; value: number | null; reach: number | null; shares: number | null; saves: number | null; watched: number | null }
 }
 export type TestT = {
   id: string
@@ -119,8 +120,14 @@ export type TestT = {
   paused_reason: string | null
   round_number: number
   text_style: string | null
-  verdict: null | { call: string; confidence: string; explanation: string | null }
+  idea: string
+  lead_metric: string
+  verdict: null | { call: string; confidence: string; explanation: string | null; winner_variant_id: string | null; winner_hook: string | null; next_step: string | null }
   variants: Variant[]
+  usual: number | null
+  followers_gained: number | null
+  learned: string[]
+  winner_post: null | { status: string; error: string | null; permalink: string | null }
 }
 export type Hypothesis = {
   id: string

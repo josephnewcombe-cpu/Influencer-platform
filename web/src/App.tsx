@@ -423,7 +423,7 @@ function Examples({ items, value, onPick }: { items: string[]; value: string; on
   )
 }
 
-function Onboarding({ name, onDone }: { name: string | null; onDone: () => void }) {
+function Onboarding({ name, me, onDone }: { name: string | null; me?: Me; onDone: () => void }) {
   const [viewer, setViewer] = useState('')
   const [feeling, setFeeling] = useState('')
   const [suggestions, setSuggestions] = useState<string[] | null>(null)
@@ -539,6 +539,7 @@ function Onboarding({ name, onDone }: { name: string | null; onDone: () => void 
         </SetupButton>
       }
     >
+      {me && <TrialNote me={me} />}
       <div className="scard">
         <div className="field-group">
           <label className="field-label" htmlFor="viewer">
@@ -660,6 +661,7 @@ type Reel = {
   id: string
   caption: string | null
   permalink: string | null
+  thumbnail_url: string | null
   published_at: string
   is_trial: boolean
   ours: boolean
@@ -673,7 +675,6 @@ type Reel = {
   comment_themes: string[]
   plan: { concept: string; audience: string | null; hook: string | null; round: number; test_id: string } | null
 }
-const OBJECTIVE: Record<string, string> = { grow: 'Reach new people', sell: 'Sell', brand: 'Brand fit', community: 'For followers', other: 'Other' }
 const metricWord = (m: string) => (m === 'shares_per_reach' ? 'shares' : m === 'saves_per_reach' ? 'saves' : 'watch-share points')
 
 type Growth = {
@@ -842,57 +843,325 @@ function RemixCard({ picks, first, metric }: { picks: RemixPick[]; first: boolea
   )
 }
 
-function ReelsPage() {
-  const { data, error } = useLoad(() => api<{ lead_metric: string; reels: Reel[] }>('/me/content'))
+// ---------- shared frame for the inner screens ----------
+
+const CHECK = <polyline points="20 6 9 17 4 12" />
+const SHIELD = (
+  <>
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <polyline points="9 12 11 14 15 10" />
+  </>
+)
+
+// Name on the left (tap to go back), a small note on the right, then the title.
+function Flow(props: { back?: string; corner?: ReactNode; title: ReactNode; sub?: ReactNode; children: ReactNode }) {
   return (
-    <Shell title="Your reels" back="/">
-      <ErrorText error={error} />
-      {!data && !error && <p className="text-stone-500">Loading…</p>}
-      {data && (
-        <p className="text-sm text-stone-500">
-          {data.reels.length} reels · {data.reels.filter((r) => r.watched).length} watched so far. Results are {metricWord(data.lead_metric)} per 1,000
-          people reached.
-        </p>
-      )}
-      {data?.reels.map((r) => (
-        <article key={r.id} className="card space-y-2">
-          <div className="flex items-start justify-between gap-3">
-            <p className="font-medium">{r.summary ?? r.caption?.slice(0, 90) ?? 'Reel'}</p>
-            {r.value != null && <span className="tag tag-test shrink-0">{(r.value * 1000).toFixed(1)}</span>}
-          </div>
-          <p className="text-xs text-stone-500">
-            {new Date(r.published_at).toLocaleDateString()} · {r.ours ? (r.is_trial ? 'Test version (trial reel)' : 'Test version') : 'Your own post'}
-            {r.objective && ` · ${OBJECTIVE[r.objective] ?? r.objective}`}
-            {!r.watched && ' · not watched yet'}
-          </p>
-          {r.intent && <p className="text-sm text-stone-700">Trying to: {r.intent}</p>}
-          {r.plan && (
-            <p className="text-sm text-stone-700">
-              Made to test “{r.plan.concept}”{r.plan.audience ? ` for ${r.plan.audience}` : ''}
-              {r.plan.hook ? `, with the hook “${r.plan.hook}”` : ''}. <Link className="underline" to={`/tests/${r.plan.test_id}`}>Round {r.plan.round}</Link>
-            </p>
-          )}
-          {r.tags && (
-            <div className="flex flex-wrap gap-1.5">
-              {[r.tags.hook_type && `${r.tags.hook_type.replace(/_/g, ' ')} hook`, r.tags.format?.replace(/_/g, ' '), r.tags.topic, r.tags.audience_cue, r.tags.feeling]
-                .filter(Boolean)
-                .map((t, i) => (
-                  <span key={i} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-700">
-                    {t}
-                  </span>
-                ))}
+    <main className="jshell is-flow">
+      <header className="top-bar">
+        <Link to={props.back ?? '/'} className="brand-mark top-back" aria-label="Back">
+          <Line>
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </Line>
+          Creator testing
+        </Link>
+        {props.corner}
+      </header>
+      <div className="screen-header">
+        <h1 className="screen-title">{props.title}</h1>
+        {props.sub && <p className="screen-sub">{props.sub}</p>}
+      </div>
+      {props.children}
+    </main>
+  )
+}
+
+const IDEA_STEPS = ['Filming brief', 'Your clip', 'Check the versions', 'Trial reels and results']
+
+// The road from an idea to a result. `now` is the step the creator is on; 5 means all done.
+function Steps({ now }: { now: number }) {
+  return (
+    <div className="scard">
+      <div className="stepper-list">
+        {IDEA_STEPS.map((name, i) => {
+          const n = i + 1
+          const state = n < now ? 'is-done' : n === now ? 'is-current' : ''
+          return (
+            <div key={name} className={`stepper-row ${state}`}>
+              <div className="stepper-left">
+                <span className="stepper-num" aria-hidden>
+                  {n < now ? (
+                    <Line width={12} height={12} strokeWidth={2.5}>
+                      {CHECK}
+                    </Line>
+                  ) : (
+                    n
+                  )}
+                </span>
+                <span className="stepper-title">
+                  {n}. {name}
+                </span>
+              </div>
+              <span className="stepper-status">{n < now ? 'Done' : n === now ? 'Now' : 'Next'}</span>
             </div>
-          )}
-          {r.tags?.hook_text && <p className="text-sm text-stone-500">Opens with: “{r.tags.hook_text}”</p>}
-          {r.comment_themes.length > 0 && <p className="text-sm text-stone-500">In the comments: {r.comment_themes.join(' · ')}</p>}
-          {r.permalink && (
-            <a className="text-sm underline" href={r.permalink} target="_blank" rel="noreferrer">
-              Open on Instagram
-            </a>
-          )}
-        </article>
-      ))}
-    </Shell>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+const stepTag = (n: number) => <span className="tag tag-test">Step {n} of 4</span>
+
+// ---------- your ideas ----------
+
+type Idea = { id: string; idea: string; status: string; stage: 'needs_filming' | 'ready_to_post' | 'testing' | 'finished'; note: string; to: string }
+const STAGES: { key: Idea['stage']; name: string; tag: ReactNode; empty: string }[] = [
+  { key: 'needs_filming', name: 'Needs filming', tag: <span className="tag tag-idea">Idea</span>, empty: 'Nothing waiting to be filmed.' },
+  { key: 'ready_to_post', name: 'Ready to post', tag: <span className="tag tag-test">Waiting for OK</span>, empty: 'Nothing waiting for your OK.' },
+  { key: 'testing', name: 'Testing now', tag: <span className="tag tag-test">Test</span>, empty: 'No tests running.' },
+  { key: 'finished', name: 'Finished', tag: <span className="tag tag-learn">Learn</span>, empty: 'No finished tests yet.' },
+]
+
+function StageGroups({ ideas }: { ideas: Idea[] }) {
+  return (
+    <>
+      {STAGES.map((s) => {
+        const rows = ideas.filter((i) => i.stage === s.key)
+        return (
+          <div key={s.key} className="stage-group">
+            <div className="stage-heading">
+              <span className="stage-name">{s.name}</span>
+              {s.tag}
+            </div>
+            <div>
+              {rows.length === 0 && <span className="stage-empty">{s.empty}</span>}
+              {rows.map((i) => (
+                <Link key={i.id} to={i.to} className="stage-item">
+                  <div className="stage-item-copy">
+                    <span className="stage-item-title">{i.idea}</span>
+                    <span className="stage-item-sub">{i.note}</span>
+                  </div>
+                  {ARROW}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+const patternIdea = (tag: string, value: string) => {
+  const v = value.replace(/_/g, ' ')
+  return tag === 'hook_type' ? `Open a video with a ${v} hook` : `Make a ${v} video`
+}
+
+function IdeasPage({ me }: { me: Me }) {
+  const nav = useNavigate()
+  const ideas = useLoad(() => api<Idea[]>('/me/ideas'))
+  const themes = useLoad(() => api<Theme[]>('/me/themes'))
+  const audit = useLoad(() => api<Audit>('/me/audit'))
+  const [idea, setIdea] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const add = (text: string) => api<Concept>('/concepts', { body: { idea: text } }).then((c) => nav(`/concepts/${c.id}`), (e) => setError(e.message))
+  const have = new Set((ideas.data ?? []).map((i) => i.idea.trim().toLowerCase()))
+  const suggested = [
+    ...(themes.data ?? [])
+      .filter((t) => t.idea)
+      .map((t) => ({ key: t.id, idea: t.idea!, meta: `From your comments · ${t.comment_count} comments${t.reels > 1 ? ` on ${t.reels} reels` : ''}` })),
+    ...(audit.data?.status === 'ready' ? audit.data.patterns : [])
+      .filter((p) => p.outcome === 'works' && (p.tag === 'hook_type' || p.tag === 'format'))
+      .map((p) => ({ key: p.tag + p.value, idea: patternIdea(p.tag, p.value), meta: p.finding.replace(/ \(\d+ reels\)\.$/, '') })),
+  ]
+    .filter((s) => !have.has(s.idea.trim().toLowerCase()))
+    .slice(0, 3)
+  return (
+    <Flow title="Your ideas" corner={me.instagram && <span className="top-handle">@{me.instagram.username}</span>}>
+      <form
+        className="idea-form-top"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (idea.trim().length >= 2) add(idea.trim())
+        }}
+      >
+        <input className="idea-input" placeholder="Add a new video idea..." aria-label="Add a new video idea" value={idea} onChange={(e) => setIdea(e.target.value)} />
+        <button type="submit" className="btn-pill-sm is-selected" disabled={idea.trim().length < 2}>
+          Add
+        </button>
+      </form>
+      <ErrorText error={error ?? ideas.error} />
+      {suggested.length > 0 && (
+        <div className="scard card-highlight">
+          <span className="card-label">Suggested for you</span>
+          <div className="suggested-list">
+            {suggested.map((s) => (
+              <div key={s.key} className="suggested-item">
+                <span className="suggested-title">{s.idea}</span>
+                <span className="suggested-meta">{s.meta}</span>
+                <div className="suggested-actions">
+                  <button type="button" className="btn-pill-sm" onClick={() => add(s.idea)}>
+                    <span>Make this video</span>
+                    {ARROW}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {ideas.data && (
+        <div className="scard card-ideas">
+          <StageGroups ideas={ideas.data} />
+        </div>
+      )}
+    </Flow>
+  )
+}
+
+// ---------- your reels ----------
+
+const REEL_FILTERS = [
+  ['all', 'All'],
+  ['best', 'Best'],
+  ['tests', 'Tests'],
+  ['month', 'This month'],
+] as const
+const BEST_AT = 1.25 // times the creator's usual
+
+function ReelsPage({ me }: { me: Me }) {
+  const nav = useNavigate()
+  const { data, error } = useLoad(() => api<{ lead_metric: string; usual: number | null; reels: Reel[] }>('/me/content'))
+  const [filter, setFilter] = useState<(typeof REEL_FILTERS)[number][0]>('all')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const usual = data?.usual ?? null
+  const word = data ? metricWord(data.lead_metric) : 'shares'
+  const times = (r: Reel) => (usual && r.value != null ? r.value / usual : null)
+  const top = data?.reels.reduce<Reel | null>((b, r) => (r.value != null && (!b || r.value > (b.value ?? 0)) ? r : b), null)
+  const monthAgo = Date.now() - 30 * 86400000
+  const shown = (data?.reels ?? []).filter((r) =>
+    filter === 'best' ? (times(r) ?? 0) >= BEST_AT : filter === 'tests' ? r.ours : filter === 'month' ? new Date(r.published_at).getTime() >= monthAgo : true,
+  )
+  const remix = (id: string) => {
+    setBusy(id)
+    setMsg(null)
+    api<{ id: string }>('/me/remix', { body: { post_id: id } })
+      .then((t) => nav(`/tests/${t.id}`), (e) => setMsg(e.message))
+      .finally(() => setBusy(null))
+  }
+  const versus = (r: Reel) => {
+    const x = times(r)
+    if (x == null) return null
+    return x >= 1.1 ? `${x.toFixed(1)}x your usual` : x <= 0.9 ? 'below your usual' : 'about your usual'
+  }
+  return (
+    <Flow
+      title="Your reels"
+      sub={data ? `${data.reels.length} reels read, ${data.reels.filter((r) => r.watched).length} watched` : 'Loading…'}
+      corner={me.instagram && <span className="top-handle">@{me.instagram.username}</span>}
+    >
+      <ErrorText error={error ?? msg} />
+      <div className="filter-row" role="tablist" aria-label="Filter your reels">
+        {REEL_FILTERS.map(([key, name]) => (
+          <button key={key} type="button" role="tab" aria-selected={filter === key} className={`btn-pill-sm ${filter === key ? 'is-selected' : ''}`} onClick={() => setFilter(key)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="reels-archive-list">
+        {data && shown.length === 0 && <p className="screen-sub">No reels here yet.</p>}
+        {shown.map((r) => {
+          const best = top?.id === r.id && (times(r) ?? 0) >= BEST_AT
+          const tags = [r.tags?.hook_type && `${r.tags.hook_type.replace(/_/g, ' ')} hook`, r.tags?.format?.replace(/_/g, ' '), r.ours ? (r.is_trial ? 'trial reel' : 'test version') : null].filter(Boolean)
+          return (
+            <article key={r.id} className={`archive-card ${best ? 'is-best' : ''}`}>
+              <div className="archive-top">
+                <div className={`reel-thumb ${r.thumbnail_url ? '' : 'is-empty'}`}>
+                  {r.thumbnail_url ? (
+                    <img src={r.thumbnail_url} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} />
+                  ) : (
+                    <Line width={20} height={20}>
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </Line>
+                  )}
+                </div>
+                <div className="archive-info">
+                  <div className="archive-title-row">
+                    <span className="archive-title">{r.summary ?? r.plan?.hook ?? r.caption?.slice(0, 70) ?? 'Reel'}</span>
+                    {best && (
+                      <span className="tag tag-best">
+                        <Line>{STAR}</Line>
+                        Best
+                      </span>
+                    )}
+                  </div>
+                  <span className="archive-date">{ago(r.published_at)}</span>
+                  <span className="archive-stat">
+                    {r.value != null ? `${(r.value * 1000).toFixed(1)} ${word} per 1,000 ` : 'No numbers yet '}
+                    {versus(r) && <span className="archive-stat-muted">· {versus(r)}</span>}
+                  </span>
+                  {tags.length > 0 && (
+                    <div className="archive-tags">
+                      {tags.map((t) => (
+                        <span key={t} className="tag tag-neutral">
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="archive-footer is-split">
+                {r.permalink ? (
+                  <a className="link-quiet" href={r.permalink} target="_blank" rel="noreferrer">
+                    Open on Instagram
+                  </a>
+                ) : (
+                  <span />
+                )}
+                {r.plan ? (
+                  <Link to={`/tests/${r.plan.test_id}`} className="btn-pill-sm">
+                    <span>See the test</span>
+                    {ARROW}
+                  </Link>
+                ) : (
+                  <button type="button" className={`btn-pill-sm ${busy === r.id ? 'is-selected' : ''}`} disabled={busy !== null} onClick={() => remix(r.id)}>
+                    <span>{busy === r.id ? 'Fetching…' : 'Test new openings'}</span>
+                    {ARROW}
+                  </button>
+                )}
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    </Flow>
+  )
+}
+
+// Instagram only allows trial reels above a follower minimum. Say so early, in plain words.
+function TrialNote({ me }: { me: Me }) {
+  const ig = me.instagram
+  if (!ig || ig.trial_eligible === 'yes') return null
+  const refused = ig.trial_eligible === 'no'
+  const low = ig.followers_count != null && ig.followers_count < ig.trial_min_followers
+  if (!refused && !low) return null
+  return (
+    <div className="trust-banner" role="note">
+      <Line style={{ color: 'var(--accent-count)' }}>
+        <circle cx="12" cy="12" r="9" />
+        <line x1="12" y1="8" x2="12" y2="13" />
+        <line x1="12" y1="16.5" x2="12" y2="16.5" />
+      </Line>
+      <span>
+        {refused
+          ? 'Instagram has refused trial reels on your account for now.'
+          : `Instagram usually needs about ${ig.trial_min_followers.toLocaleString()} followers before it allows trial reels, and you have ${ig.followers_count!.toLocaleString()}.`}{' '}
+        You can still see what works in your past reels and plan ideas. If a test can't post as trial reels, we stop and ask you first.
+      </span>
+    </div>
   )
 }
 
@@ -900,7 +1169,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
-  const concepts = useLoad(() => api<Concept[]>('/concepts'))
+  const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
   const alerts = useLoad(() => api<Alert[]>('/me/alerts'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
@@ -926,30 +1195,15 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     ...(playbook.data ?? []).map((p) => ({ key: p.id, text: p.finding, meta: p.outcome === 'works' ? 'Confirmed by your tests' : p.outcome === 'spent' ? 'Worked, now worn out' : 'Tested, made no difference' })),
     ...(audit.data?.status === 'ready' ? audit.data.patterns : []).map((p) => ({ key: p.tag + p.value, text: p.finding.replace(/ \(\d+ reels\)\.$/, ''), meta: `(${p.reels} reels) · a hint from past posts, not yet tested` })),
   ]
-  const ideaTag = (c: Concept) =>
-    c.status === 'won' ? (
+  const ideaTag = (c: Idea) =>
+    c.stage === 'finished' ? (
       <span className="tag tag-learn">Learn</span>
-    ) : c.test_status ? (
-      <span className="tag tag-test">Test</span>
-    ) : (
+    ) : c.stage === 'needs_filming' ? (
       <span className="tag tag-idea">Idea</span>
+    ) : (
+      <span className="tag tag-test">Test</span>
     )
-  const ideaStatus = (c: Concept) =>
-    c.status === 'won'
-      ? 'Winner'
-      : c.status === 'pivoted'
-        ? 'Moved on'
-        : c.status === 'retired'
-          ? 'Retired'
-          : c.test_status === 'building'
-            ? 'To approve'
-            : c.test_status === 'paused'
-              ? 'Paused'
-              : c.test_status === 'read'
-                ? 'Result in'
-                : c.test_status
-                  ? 'Testing'
-                  : 'Ready'
+  const needsYou = (concepts.data ?? []).filter((c) => c.stage === 'ready_to_post' || c.note.startsWith('Paused'))
   const [lead, ...moreThemes] = themes.data ?? []
   const addIdea = (text: string) => api<Concept>('/concepts', { body: { idea: text } }).then((c) => nav(`/concepts/${c.id}`))
 
@@ -962,6 +1216,16 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         </div>
       </header>
 
+      <TrialNote me={me} />
+      {needsYou.map((c) => (
+        <Link key={c.id} to={c.to} className="jcard card-highlight" style={{ textDecoration: 'none' }}>
+          <span className="card-label">Waiting for you</span>
+          <span className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+            {c.idea}
+          </span>
+          <span className="card-sub">{c.note}</span>
+        </Link>
+      ))}
       {alerts.data?.map((a) => (
         <section key={a.id} className="jcard card-ideas" aria-label="Needs your attention">
           <span className="card-label">Needs your attention</span>
@@ -1141,13 +1405,13 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </span>
         </div>
         <div>
-          {concepts.data?.map((c) => (
-            <Link key={c.id} to={`/concepts/${c.id}`} className="idea-row">
+          {concepts.data?.slice(0, 5).map((c) => (
+            <Link key={c.id} to={c.to} className="idea-row">
               <div className="idea-left">
                 {ideaTag(c)}
                 <span className="idea-title">{c.idea}</span>
               </div>
-              <span className="reel-date">{ideaStatus(c)}</span>
+              <span className="reel-date">{c.note}</span>
             </Link>
           ))}
         </div>
@@ -1163,6 +1427,12 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             Add
           </button>
         </form>
+        {(concepts.data?.length ?? 0) > 0 && (
+          <Link to="/ideas" className="btn-pill-sm mt-3 w-fit">
+            <span>See all ideas by stage</span>
+            {ARROW}
+          </Link>
+        )}
       </section>
 
       {!!concepts.data?.length && remix.data && <RemixCard picks={remix.data} first={false} metric={metric} />}
@@ -1189,7 +1459,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   )
 }
 
-// ---------- concept, brief, upload ----------
+// ---------- one idea: brief, clip, versions, trial reels, results ----------
 
 type ConceptDetail = Concept & {
   briefs: { id: string; format: string }[]
@@ -1212,36 +1482,68 @@ function ConceptPage() {
       },
     )
   }
+  const won = data?.status === 'won'
   return (
-    <Shell title={data?.idea ?? 'Concept'} back="/">
+    <Flow back="/ideas" title={data?.idea ?? 'Your idea'} corner={stepTag(1)}>
       <ErrorText error={error} />
-      {data?.tests.map((t) => (
-        <Link key={t.id} to={`/tests/${t.id}`} className="card flex justify-between">
-          <span>Round {t.round_number}</span>
-          <span className="text-sm text-stone-500">{t.status}</span>
-        </Link>
-      ))}
-      {data?.briefs.map((b) => (
-        <Link key={b.id} to={`/briefs/${b.id}`} className="card block">
-          {b.format === 'light' ? 'Quick brief' : 'Full shoot brief'}
-        </Link>
-      ))}
-      <div className="card space-y-2">
-        <p className="font-medium">{data?.status === 'won' ? 'Stretch this winner' : 'Get a filming brief'}</p>
-        {data?.status === 'won' && (
-          <p className="text-sm text-stone-500">The next brief stays close to what won and changes one thing at a time.</p>
-        )}
-        <button className="btn w-full" disabled={busy} onClick={() => newBrief('light')}>
-          Quick: one clip, several hooks
-        </button>
-        <button className="btn-ghost w-full" disabled={busy} onClick={() => newBrief('full')}>
-          Full: openers, core, endings (10–15 min)
-        </button>
-        {busy && <p className="text-sm text-stone-500">Writing your brief…</p>}
+      <Steps now={1} />
+      <div className="scard card-highlight">
+        <span className="card-label">{won ? 'Stretch this winner' : 'Get a filming brief'}</span>
+        <p className="next-text">
+          {won
+            ? 'The next brief stays close to what won and changes one thing at a time.'
+            : 'We tell you what to film and write the opening lines to test. Pick how much you want to shoot.'}
+        </p>
+        <div className="action-area" style={{ marginTop: 16 }}>
+          <button type="button" className="btn-pill-dark is-wide" disabled={busy} onClick={() => newBrief('light')}>
+            <span>{busy ? 'Writing your brief…' : 'Quick: one clip, several openings'}</span>
+            {ARROW}
+          </button>
+          <button type="button" className="btn-pill-outline" disabled={busy} onClick={() => newBrief('full')}>
+            <span>Full shoot: openers, middle, endings</span>
+            {ARROW}
+          </button>
+          <p className="btn-caption">Quick takes a couple of minutes to film. A full shoot is 10 to 15.</p>
+        </div>
         <ErrorText error={briefError} />
       </div>
-    </Shell>
+      {!!(data?.tests.length || data?.briefs.length) && (
+        <div className="scard">
+          <span className="card-label">So far on this idea</span>
+          <div>
+            {data?.tests.map((t) => (
+              <Link key={t.id} to={`/tests/${t.id}`} className="stage-item">
+                <div className="stage-item-copy">
+                  <span className="stage-item-title">Round {t.round_number}</span>
+                  <span className="stage-item-sub">{TEST_STATUS[t.status] ?? t.status}</span>
+                </div>
+                {ARROW}
+              </Link>
+            ))}
+            {data?.briefs
+              .filter((b) => !data.tests.some((t) => t.brief_id === b.id))
+              .map((b) => (
+                <Link key={b.id} to={`/briefs/${b.id}`} className="stage-item">
+                  <div className="stage-item-copy">
+                    <span className="stage-item-title">{b.format === 'light' ? 'Quick brief' : 'Full shoot brief'}</span>
+                    <span className="stage-item-sub">Waiting for your clip</span>
+                  </div>
+                  {ARROW}
+                </Link>
+              ))}
+          </div>
+        </div>
+      )}
+    </Flow>
   )
+}
+
+const TEST_STATUS: Record<string, string> = {
+  building: 'Versions waiting for your OK',
+  scheduled: 'Scheduled',
+  live: 'Trial reels are live',
+  paused: 'Paused. It needs you',
+  read: 'Results are in',
 }
 
 function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
@@ -1267,28 +1569,31 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
   }
   const status = slot.clip?.status
   return (
-    <div className="card space-y-2">
-      <p className="text-sm font-medium text-stone-500">
-        {SLOT_LABEL[slot.kind] ?? slot.kind} {slot.kind !== 'core' && slot.kind !== 'light_clip' ? slot.position + 1 : ''}
-      </p>
-      <p>{slot.instruction}</p>
-      {status === 'ready' && <p className="text-sm text-[var(--tag-learn-ink)]">Uploaded ✓</p>}
-      {status === 'rejected' && <p className="text-sm text-red-700">{slot.clip?.reject_reason}</p>}
-      {pct !== null ? (
-        <div>
-          <div className="h-2 overflow-hidden rounded bg-stone-200">
-            <div className="h-full bg-stone-900 transition-all" style={{ width: `${pct}%` }} />
+    <div className="scard">
+      <div className="stage-heading">
+        <span className="stage-name">
+          {SLOT_LABEL[slot.kind] ?? slot.kind} {slot.kind !== 'core' && slot.kind !== 'light_clip' ? slot.position + 1 : ''}
+        </span>
+        {status === 'ready' && <span className="tag tag-learn">Uploaded</span>}
+      </div>
+      <p className="next-text">{slot.instruction}</p>
+      {status === 'rejected' && <p className="mt-2 text-sm text-red-700">{slot.clip?.reject_reason}</p>}
+      <div style={{ marginTop: 14 }}>
+        {pct !== null ? (
+          <div>
+            <div className="bar-track">
+              <div className="bar-fill is-winner" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="helper-note">{waiting ? 'Connection dropped. Picking up where it left off…' : `Uploading ${pct}%`}</p>
           </div>
-          <p className="mt-1 text-sm text-stone-500">
-            {waiting ? 'Connection dropped. Picking up where it left off…' : `Uploading ${pct}%`}
-          </p>
-        </div>
-      ) : (
-        <label className="btn-ghost w-full cursor-pointer">
-          {status === 'ready' ? (slot.kind === 'light_clip' ? 'Add another take' : 'Replace') : 'Film or choose a clip'}
-          <input type="file" accept="video/*" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
-        </label>
-      )}
+        ) : (
+          <label className="btn-pill-outline">
+            <span>{status === 'ready' ? (slot.kind === 'light_clip' ? 'Add another take' : 'Replace this clip') : 'Film or choose a clip'}</span>
+            {ARROW}
+            <input type="file" accept="video/*" className="hidden" onChange={(e) => e.target.files?.[0] && pick(e.target.files[0])} />
+          </label>
+        )}
+      </div>
       <ErrorText error={error} />
     </div>
   )
@@ -1297,46 +1602,54 @@ function SlotCard({ slot, onChange }: { slot: Slot; onChange: () => void }) {
 function BriefPage() {
   const { id } = useParams()
   const nav = useNavigate()
-  const { data, error, reload } = useLoad(() => api<Brief>(`/briefs/${id}`), [id])
+  const { data, error, reload } = useLoad(() => api<Brief & { idea?: string }>(`/briefs/${id}`), [id])
   const [buildError, setBuildError] = useState<string | null>(null)
   const [building, setBuilding] = useState(false)
+  const filmed = !!data?.slots.some((s) => s.clip?.status === 'ready')
   return (
-    <Shell title="Filming brief" back={data ? `/concepts/${data.concept_id}` : '/'}>
+    <Flow back={data ? `/concepts/${data.concept_id}` : '/ideas'} title="Film your clip" sub="Read the brief, film it on your phone, and add it here." corner={stepTag(2)}>
       <ErrorText error={error} />
+      <Steps now={2} />
       {data?.format === 'light' && (
-        <div className="card">
-          <p className="mb-2 text-sm font-medium text-stone-500">Hooks we'll test on screen</p>
-          <ul className="list-disc space-y-1 pl-5">
+        <div className="scard">
+          <span className="card-label">Opening lines we'll test on screen</span>
+          <div className="finding-list" style={{ marginTop: 0 }}>
             {data.hooks.map((h) => (
-              <li key={h}>{h}</li>
+              <p key={h} className="next-text">
+                “{h}”
+              </p>
             ))}
-          </ul>
+          </div>
+          <p className="helper-note">You don't need to say these. We put them on the video.</p>
         </div>
       )}
       {data?.slots.map((s) => <SlotCard key={s.id} slot={s} onChange={reload} />)}
-      <button
-        className="btn w-full"
-        disabled={building}
-        onClick={() => {
-          setBuilding(true)
-          setBuildError(null)
-          api<TestT>(`/briefs/${id}/tests`, { method: 'POST' }).then(
-            (t) => nav(`/tests/${t.id}`),
-            (e) => {
-              setBuilding(false)
-              setBuildError(e.message)
-            },
-          )
-        }}
-      >
-        {building ? 'Building…' : 'Build variants'}
-      </button>
-      <ErrorText error={buildError} />
-    </Shell>
+      <div className="action-area">
+        <button
+          type="button"
+          className="btn-pill-dark is-wide"
+          disabled={building || !filmed}
+          onClick={() => {
+            setBuilding(true)
+            setBuildError(null)
+            api<TestT>(`/briefs/${id}/tests`, { method: 'POST' }).then(
+              (t) => nav(`/tests/${t.id}`),
+              (e) => {
+                setBuilding(false)
+                setBuildError(e.message)
+              },
+            )
+          }}
+        >
+          <span>{building ? 'Making your versions…' : 'Make my versions'}</span>
+          {ARROW}
+        </button>
+        <p className="btn-caption">{filmed ? 'Next you check each version. Nothing is posted yet.' : 'Add a clip first.'}</p>
+        <ErrorText error={buildError} />
+      </div>
+    </Flow>
   )
 }
-
-// ---------- test: review, approve, schedule, status ----------
 
 const STYLES: { id: string; name: string; sample: string }[] = [
   { id: 'classic', name: 'Classic', sample: 'font-bold text-white [text-shadow:0_0_3px_#000,0_0_3px_#000,0_1px_4px_#000]' },
@@ -1353,251 +1666,441 @@ function TestPage() {
   const { id } = useParams()
   const { data, error, reload } = useLoad(() => api<TestT>(`/tests/${id}`), [id])
   const [test, setTest] = useState<TestT | null>(null)
-  const [start, setStart] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10))
-  const [time, setTime] = useState('18:00')
-  const [msg, setMsg] = useState<string | null>(null)
-  const [focus, setFocus] = useState<string | null>(null)
-
   useEffect(() => setTest(data), [data])
   useEffect(() => {
-    if (!test || test.status !== 'building' || test.variants.every((v) => v.render_path)) return
-    const t = setTimeout(reload, 3000) // renders run in the background
+    if (!test) return
+    const rendering = test.status === 'building' && !test.variants.every((v) => v.render_path)
+    const posting = test.winner_post && !['published', 'failed'].includes(test.winner_post.status)
+    if (!rendering && !posting) return
+    const t = setTimeout(reload, rendering ? 3000 : 6000) // renders and posts happen in the background
     return () => clearTimeout(t)
   }, [test, reload])
 
   if (!test)
     return (
-      <Shell title="Test" back="/">
+      <Flow back="/ideas" title="Your test">
         <ErrorText error={error} />
-      </Shell>
+      </Flow>
     )
+  const back = `/concepts/${test.concept_id}`
+  if (test.status === 'building') return <CheckVersions test={test} setTest={setTest} back={back} />
+  if (test.status === 'read' && test.verdict) return <Results test={test} setTest={setTest} back={back} />
+  return <Running test={test} reload={reload} back={back} />
+}
 
+// Step 3: every version in a list, each can be opened, reworded or left out, then one button posts them.
+function CheckVersions({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => void; back: string }) {
+  const [off, setOff] = useState<string[]>([])
+  const [open, setOpen] = useState<string | null>(null)
+  const [start, setStart] = useState(() => new Date(Date.now() + 86400000).toISOString().slice(0, 10))
+  const [time, setTime] = useState('18:00')
+  const [changing, setChanging] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const on = test.variants.filter((v) => !off.includes(v.id))
+  const rendered = on.every((v) => v.render_path)
   const act = (p: Promise<TestT>) => p.then(setTest, (e) => setMsg(e.message))
-  const building = test.status === 'building'
-  const approved = test.variants.filter((v) => v.approved_at).length
-  const allApproved = approved === test.variants.length
-  const pending = test.variants.filter((v) => !v.approved_at)
-  const current = pending.find((v) => v.id === focus) ?? pending[0]
-  const allRendered = test.variants.every((v) => v.render_path)
-
+  const post = async () => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      for (const vid of off) await api(`/variants/${vid}`, { method: 'DELETE' })
+      setOff([])
+      await api(`/tests/${test.id}/approve-all`, { method: 'POST' })
+      setTest(await api<TestT>(`/tests/${test.id}/schedule`, { body: { start, time } }))
+    } catch (e) {
+      setMsg((e as Error).message)
+      api<TestT>(`/tests/${test.id}`).then(setTest, () => {})
+    } finally {
+      setBusy(false)
+    }
+  }
+  const label = on.length < 2 ? 'Keep at least 2 versions' : !rendered ? 'Making your versions…' : busy ? 'Scheduling…' : `Post ${on.length} trial reels`
+  const when = new Date(`${start}T${time}`)
   return (
-    <Shell title={`Round ${test.round_number}`} back={`/concepts/${test.concept_id}`}>
-      {test.verdict && (
-        <div className="card">
-          <p className="text-sm text-stone-500">Verdict · {test.verdict.confidence} confidence</p>
-          <p className="card-title">{CALL_LABEL[test.verdict.call] ?? test.verdict.call}</p>
-          {test.verdict.explanation && <p className="mt-1 text-stone-700">{test.verdict.explanation}</p>}
+    <Flow back={back} title={test.idea} corner={stepTag(3)}>
+      <Steps now={3} />
+      <div className="version-list">
+        {test.variants.map((v, i) => (
+          <VersionCard
+            key={v.id + (v.render_path ?? '')}
+            v={v}
+            n={i + 1}
+            on={!off.includes(v.id)}
+            open={open === v.id}
+            onOpen={() => setOpen(open === v.id ? null : v.id)}
+            onToggle={() => setOff((o) => (o.includes(v.id) ? o.filter((x) => x !== v.id) : [...o, v.id]))}
+            onSave={(body) => act(api<TestT>(`/variants/${v.id}`, { method: 'PATCH', body })).then(() => setOpen(null))}
+          />
+        ))}
+      </div>
+      <div className="scard">
+        <span className="card-label">How the opening line looks on screen</span>
+        <div className="style-row">
+          {STYLES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className="style-tile"
+              aria-pressed={test.text_style === s.id}
+              onClick={() => test.text_style !== s.id && act(api<TestT>(`/tests/${test.id}/text-style`, { body: { style: s.id } }))}
+            >
+              <span className={s.sample}>{s.name}</span>
+            </button>
+          ))}
         </div>
-      )}
-
-      {test.status === 'paused' && (
-        <div className="card space-y-2 border-[var(--border-ideas)]">
-          <p>This test is paused ({test.paused_reason?.replaceAll('_', ' ')}).</p>
-          <button
-            className="btn w-full"
-            onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: false } }).then(reload, (e) => setMsg(e.message))}
-          >
-            Wait and retry as trial reels
+      </div>
+      <div className="trust-banner">
+        <Line>{SHIELD}</Line>
+        <span>They post as trial reels, so your followers don't see them.</span>
+      </div>
+      <div className="action-area">
+        <button type="button" className="btn-pill-dark is-wide" disabled={busy || !rendered || on.length < 2} onClick={post}>
+          <span>{label}</span>
+          {ARROW}
+        </button>
+        <p className="btn-caption">
+          Nothing is posted until you tap this. They go out two a day from {when.toLocaleDateString([], { weekday: 'long' })} at {time}.{' '}
+          <button type="button" className="link-quiet" style={{ display: 'inline' }} onClick={() => setChanging(!changing)}>
+            Change
           </button>
-          <button
-            className="btn-ghost w-full"
-            onClick={() => api(`/tests/${id}/resume`, { body: { as_ordinary_reels: true } }).then(reload, (e) => setMsg(e.message))}
-          >
-            Post as ordinary reels (reaches followers)
+        </p>
+        {changing && (
+          <div className="when-row">
+            <input type="date" className="text-input" aria-label="First day" value={start} onChange={(e) => setStart(e.target.value)} />
+            <input type="time" className="text-input" aria-label="Time of day" value={time} onChange={(e) => setTime(e.target.value)} />
+          </div>
+        )}
+        <ErrorText error={msg} />
+      </div>
+    </Flow>
+  )
+}
+
+function VersionCard(props: {
+  v: Variant
+  n: number
+  on: boolean
+  open: boolean
+  onOpen: () => void
+  onToggle: () => void
+  onSave: (body: { hook_text: string; caption: string }) => Promise<void>
+}) {
+  const { v, on, open } = props
+  const [hook, setHook] = useState(v.recipe.hook_text)
+  const [caption, setCaption] = useState(v.recipe.caption)
+  const [saving, setSaving] = useState(false)
+  const changed = hook.trim() !== v.recipe.hook_text || caption !== v.recipe.caption
+  return (
+    <article className={`version-card ${on ? '' : 'is-off'}`} style={open ? { flexDirection: 'column' } : undefined}>
+      {!open && (
+        <button type="button" className={`reel-thumb ${v.preview_url ? '' : 'is-empty'}`} onClick={props.onOpen} aria-label={`Watch version ${props.n}`}>
+          {v.preview_url && <video src={mediaPath(v.preview_url)} muted playsInline preload="metadata" />}
+          <span className="thumb-play" aria-hidden>
+            <svg viewBox="0 0 24 24">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+          </span>
+        </button>
+      )}
+      <div className="version-body" style={open ? { width: '100%' } : undefined}>
+        <div className="version-top">
+          <span className="version-hook">“{v.recipe.hook_text}”</span>
+          <button type="button" className="toggle-btn" role="switch" aria-checked={on} aria-label={`Include version ${props.n}`} onClick={props.onToggle}>
+            <span className="toggle-knob" />
           </button>
         </div>
-      )}
-
-      {building && (
-        <div className="card space-y-2">
-          <p className="text-sm font-medium text-stone-500">On-screen text style (same for every variant)</p>
-          <div className="grid grid-cols-3 gap-2">
-            {STYLES.map((s) => (
+        {!open && <p className="version-caption">{v.render_path ? v.recipe.caption : 'Making this version…'}</p>}
+        {!open && (
+          <button type="button" className="link-quiet" onClick={props.onOpen}>
+            Watch or change the words
+          </button>
+        )}
+        {open && (
+          <div className="version-edit">
+            {v.preview_url ? <video src={mediaPath(v.preview_url)} autoPlay muted loop playsInline controls /> : <p className="version-caption">Making this version…</p>}
+            <div className="field-group">
+              <label className="field-label" htmlFor={`hook-${v.id}`}>
+                Opening line on screen
+              </label>
+              <input id={`hook-${v.id}`} className="text-input" maxLength={80} value={hook} onChange={(e) => setHook(e.target.value)} />
+            </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor={`cap-${v.id}`}>
+                Caption
+              </label>
+              <textarea id={`cap-${v.id}`} className="text-area" rows={3} value={caption} onChange={(e) => setCaption(e.target.value)} />
+            </div>
+            <div className="flex gap-2">
               <button
-                key={s.id}
-                aria-pressed={test.text_style === s.id}
-                onClick={() => test.text_style !== s.id && act(api<TestT>(`/tests/${id}/text-style`, { body: { style: s.id } }))}
-                className={`flex h-16 items-center justify-center rounded-xl bg-gradient-to-br from-stone-400 to-stone-600 text-sm ${
-                  test.text_style === s.id ? 'ring-2 ring-stone-900 ring-offset-2' : ''
-                }`}
+                type="button"
+                className="btn-pill-sm is-selected"
+                disabled={!changed || !hook.trim() || saving}
+                onClick={() => {
+                  setSaving(true)
+                  props.onSave({ hook_text: hook.trim(), caption }).finally(() => setSaving(false))
+                }}
               >
-                <span className={s.sample}>{s.name}</span>
+                {saving ? 'Saving…' : 'Save changes'}
               </button>
+              <button type="button" className="btn-pill-sm" onClick={props.onOpen}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
+  )
+}
+
+const PUBLISH: Record<string, string> = {
+  scheduled: 'Goes out',
+  container_created: 'Posting now',
+  published: 'Live since',
+  failed: "Didn't post",
+  blocked: 'Held back',
+  cancelled: 'Cancelled',
+}
+const PAUSE_WHY: Record<string, string> = {
+  trial_refused_followers: 'Instagram refused these as trial reels because your account is below its follower minimum.',
+  trial_cap_reached: "You've reached Instagram's limit on trial reels for now.",
+  token_expired: 'Your Instagram connection has expired. Sign out and connect again, then come back here.',
+}
+
+// Step 4 while the trial reels are out: when each one goes, and the early numbers as they arrive.
+function Running({ test, reload, back }: { test: TestT; reload: () => void; back: string }) {
+  const [msg, setMsg] = useState<string | null>(null)
+  const word = metricWord(test.lead_metric)
+  const resume = (as_ordinary_reels: boolean) => api(`/tests/${test.id}/resume`, { body: { as_ordinary_reels } }).then(reload, (e) => setMsg(e.message))
+  const live = test.variants.filter((v) => v.publish?.status === 'published').length
+  return (
+    <Flow back={back} title={test.idea} corner={stepTag(4)}>
+      <Steps now={4} />
+      {test.status === 'paused' && (
+        <div className="scard card-ideas">
+          <span className="card-label">This test is paused</span>
+          <p className="next-text">{PAUSE_WHY[test.paused_reason ?? ''] ?? 'Something stopped the next reel from posting.'}</p>
+          <div className="action-area" style={{ marginTop: 16 }}>
+            <button type="button" className="btn-pill-dark is-wide" onClick={() => resume(false)}>
+              <span>Wait and try again as trial reels</span>
+              {ARROW}
+            </button>
+            <button type="button" className="btn-pill-outline" onClick={() => resume(true)}>
+              <span>Post as ordinary reels</span>
+              {ARROW}
+            </button>
+            <p className="btn-caption">Ordinary reels reach your followers, so the results are less clean.</p>
+          </div>
+        </div>
+      )}
+      <div className="scard card-highlight">
+        <span className="card-label">{test.status === 'read' ? 'Results are being checked' : test.status === 'scheduled' ? 'Scheduled' : 'Your trial reels are out'}</span>
+        <p className="next-text">
+          {test.status === 'read'
+            ? "The numbers are in and we're reading them. Your answer will appear here shortly."
+            : `${live} of ${test.variants.length} are live. We read each one three days after it posts, then email you the answer.`}
+        </p>
+      </div>
+      <div className="scard">
+        <span className="card-label">Each version</span>
+        <div className="result-list">
+          {test.variants.map((v) => (
+            <div key={v.id} className="result-item">
+              <div className="result-head">
+                <span className="result-hook">“{v.recipe.hook_text}”</span>
+              </div>
+              <span className="stage-item-sub">
+                {v.publish
+                  ? `${PUBLISH[v.publish.status] ?? v.publish.status} ${new Date(v.publish.scheduled_for).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${v.publish.as_trial ? '' : ' · ordinary reel'}`
+                  : 'Not scheduled'}
+              </span>
+              {v.result?.value != null && (
+                <span className="stage-item-sub">
+                  So far: {(v.result.value * 1000).toFixed(1)} {word} per 1,000 reached
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      <ErrorText error={msg} />
+    </Flow>
+  )
+}
+
+const CALL_TITLE: Record<string, string> = { winner: 'Winner', keep_testing: 'No clear winner yet', pivot: 'Time to try something new' }
+const SURE: Record<string, string> = { high: "We're confident about this.", medium: "We're fairly sure about this.", low: "We're not very sure yet, so treat it as a lead." }
+const num = (n: number | null | undefined) => (n == null ? '–' : n.toLocaleString())
+
+// The answer: the verdict in plain words, the versions side by side, what was learned, what to do next.
+function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => void; back: string }) {
+  const nav = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const verdict = test.verdict!
+  const word = metricWord(test.lead_metric)
+  const won = verdict.call === 'winner'
+  const measured = test.variants.filter((v) => v.result?.value != null).sort((a, b) => (b.result!.value ?? 0) - (a.result!.value ?? 0))
+  const top = Math.max(test.usual ?? 0, ...measured.map((v) => v.result!.value ?? 0)) || 1
+  const isWinner = (v: Variant) => won && v.id === verdict.winner_variant_id
+  const posted = test.winner_post
+  const winnerValue = measured.find(isWinner)?.result?.value ?? null
+  return (
+    <Flow
+      back={back}
+      title={test.idea}
+      corner={
+        won ? (
+          <span className="tag tag-learn">
+            <Line>{STAR}</Line>
+            Winner found
+          </span>
+        ) : (
+          <span className="tag tag-test">Results in</span>
+        )
+      }
+    >
+      <div className="scard card-highlight">
+        <span className="card-label">Verdict</span>
+        <h2 className="card-title">{won && verdict.winner_hook ? `Winner: “${verdict.winner_hook}”` : CALL_TITLE[verdict.call] ?? verdict.call}</h2>
+        <p className="card-sub">
+          {won && winnerValue != null
+            ? `It got ${(winnerValue * 1000).toFixed(1)} ${word} per 1,000 people reached${test.usual != null ? `, against your usual ${(test.usual * 1000).toFixed(1)}` : ''}.`
+            : (verdict.explanation ?? verdict.next_step)}{' '}
+          {SURE[verdict.confidence]}
+        </p>
+        {!!test.followers_gained && test.followers_gained > 0 && (
+          <div className="verdict-followers">
+            <Line>
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <line x1="19" y1="8" x2="19" y2="14" />
+              <line x1="22" y1="11" x2="16" y2="11" />
+            </Line>
+            <span>You gained {test.followers_gained.toLocaleString()} followers while this test ran</span>
+          </div>
+        )}
+      </div>
+
+      {measured.length > 0 && (
+        <div className="scard">
+          <span className="card-label">{word[0].toUpperCase() + word.slice(1)} per 1,000 people reached</span>
+          <div className="compare-chart" role="img" aria-label={`${measured.length} versions compared on ${word} per 1,000 reached`}>
+            {test.usual != null && (
+              <div className="usual-line" style={{ left: `${Math.min(100, (test.usual / top) * 100)}%` }} aria-hidden>
+                <span className="usual-label">Your usual: {(test.usual * 1000).toFixed(1)}</span>
+              </div>
+            )}
+            {measured.map((v) => (
+              <div key={v.id} className="bar-row">
+                <div className="bar-row-head">
+                  <span className="bar-row-name">“{v.recipe.hook_text}”</span>
+                  <span className="bar-row-val">{(v.result!.value! * 1000).toFixed(1)}</span>
+                </div>
+                <div className="bar-track">
+                  <div className={`bar-fill ${isWinner(v) ? 'is-winner' : ''}`} style={{ width: `${Math.max(2, (v.result!.value! / top) * 100)}%` }} />
+                </div>
+              </div>
             ))}
           </div>
         </div>
       )}
 
-      {building && current && (
-        <ReviewCard
-          key={current.id + (current.render_path ?? '')}
-          v={current}
-          position={test.variants.indexOf(current) + 1}
-          total={test.variants.length}
-          approved={approved}
-          onApprove={(caption) =>
-            api(`/variants/${current.id}/approve`, { body: { caption } }).then(() => {
-              setFocus(null)
-              reload()
-            })
-          }
-          onEditHook={(hook_text) => act(api<TestT>(`/variants/${current.id}`, { method: 'PATCH', body: { hook_text } }))}
-          onSkip={
-            pending.length > 1
-              ? () => setFocus(pending[(pending.indexOf(current) + 1) % pending.length].id)
-              : undefined
-          }
-        />
-      )}
-      {building && pending.length > 1 && (
-        <button
-          className="btn-ghost w-full"
-          disabled={!allRendered}
-          onClick={() => act(api<TestT>(`/tests/${id}/approve-all`, { method: 'POST' }))}
-        >
-          {allRendered ? `Approve all ${pending.length} remaining` : 'Rendering…'}
-        </button>
-      )}
-
-      <div className="card">
-        <p className="mb-2 text-sm font-medium text-stone-500">
-          {building ? `${approved} of ${test.variants.length} approved` : `Status: ${test.status}`}
-        </p>
-        <ul className="divide-y divide-stone-100">
-          {test.variants.map((v, i) => (
-            <li key={v.id}>
-              <button
-                className="flex w-full items-center gap-3 py-2 text-left"
-                disabled={!building || !!v.approved_at}
-                onClick={() => setFocus(v.id)}
-              >
-                <span className="w-5 shrink-0 text-sm text-stone-400">{i + 1}</span>
-                <span className="min-w-0 flex-1 truncate">{v.recipe.hook_text}</span>
-                <span className="shrink-0 text-sm text-stone-500">
-                  {v.publish
-                    ? `${v.publish.status} · ${new Date(v.publish.scheduled_for).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}${v.publish.as_trial ? '' : ' · ordinary'}`
-                    : v.approved_at
-                      ? 'Approved ✓'
-                      : v.render_path
-                        ? 'To review'
-                        : 'Rendering…'}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {building && (
-        <div className="card space-y-3">
-          <p className="font-medium">Schedule</p>
-          <p className="text-sm text-stone-500">Variants go out as trial reels at about the same time each day, in random order.</p>
-          <div className="grid grid-cols-2 gap-2">
-            <input type="date" className="input" value={start} onChange={(e) => setStart(e.target.value)} />
-            <input type="time" className="input" value={time} onChange={(e) => setTime(e.target.value)} />
+      {measured.length > 0 && (
+        <div className="scard">
+          <span className="card-label">All {measured.length} versions</span>
+          <div className="result-list">
+            {measured.map((v) => (
+              <div key={v.id} className="result-item">
+                <div className="result-head">
+                  <span className="result-hook">“{v.recipe.hook_text}”</span>
+                  {isWinner(v) && <span className="tag tag-learn">Winner</span>}
+                </div>
+                <div className="result-metrics">
+                  <div className="metric-cell">
+                    <span className="metric-val">{num(v.result!.reach)}</span>
+                    <span className="metric-lbl">Reached</span>
+                  </div>
+                  <div className="metric-cell">
+                    <span className="metric-val">{num(v.result!.shares)}</span>
+                    <span className="metric-lbl">Shares</span>
+                  </div>
+                  <div className="metric-cell">
+                    <span className="metric-val">{num(v.result!.saves)}</span>
+                    <span className="metric-lbl">Saves</span>
+                  </div>
+                  {v.result!.watched != null && (
+                    <div className="metric-cell">
+                      <span className="metric-val">{Math.round(v.result!.watched * 100)}%</span>
+                      <span className="metric-lbl">Watched</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-          <button
-            className="btn w-full"
-            disabled={!allApproved}
-            onClick={() => act(api<TestT>(`/tests/${id}/schedule`, { body: { start, time } }))}
-          >
-            {allApproved ? 'Schedule trial reels' : 'Approve every variant first'}
-          </button>
         </div>
       )}
-      <ErrorText error={msg} />
-    </Shell>
-  )
-}
 
-// One variant at a time: watch, tweak the words if needed, approve, and the next one appears.
-function ReviewCard(props: {
-  v: Variant
-  position: number
-  total: number
-  approved: number
-  onApprove: (caption: string) => Promise<void>
-  onEditHook: (hook: string) => void
-  onSkip?: () => void
-}) {
-  const { v } = props
-  const [caption, setCaption] = useState(v.recipe.caption)
-  const [hook, setHook] = useState(v.recipe.hook_text)
-  const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
-  return (
-    <div className="card space-y-3">
-      <div className="flex items-center justify-between text-sm text-stone-500">
-        <span>
-          Variant {props.position} of {props.total}
-        </span>
-        <span>{props.approved} approved</span>
-      </div>
-      {v.preview_url ? (
-        <video
-          src={mediaPath(v.preview_url)}
-          autoPlay
-          muted
-          loop
-          playsInline
-          controls
-          className="mx-auto aspect-[9/16] max-h-[60dvh] rounded-xl bg-black"
-        />
-      ) : (
-        <div className="mx-auto flex aspect-[9/16] max-h-[60dvh] items-center justify-center rounded-xl bg-stone-200 text-stone-500">
-          Rendering…
+      {test.learned.length > 0 && (
+        <div className="scard">
+          <span className="card-label">What we learned</span>
+          <span className="tag tag-learn" style={{ marginBottom: 10 }}>
+            <Line>{STAR}</Line>
+            Learn
+          </span>
+          {test.learned.map((l) => (
+            <p key={l} className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
+              {l}
+            </p>
+          ))}
         </div>
       )}
-      {editing ? (
-        <div className="space-y-2">
-          <label className="label">On-screen hook</label>
-          <input className="input" value={hook} maxLength={80} onChange={(e) => setHook(e.target.value)} />
-          <div className="flex gap-2">
+
+      <div className="action-area">
+        {won && posted?.status === 'published' && (
+          <div className="trust-banner">
+            <Line>{SHIELD}</Line>
+            <span>
+              The winner is posted to your followers.{' '}
+              {posted.permalink && (
+                <a className="underline" href={posted.permalink} target="_blank" rel="noreferrer">
+                  Open on Instagram
+                </a>
+              )}
+            </span>
+          </div>
+        )}
+        {won && posted?.status !== 'published' && (
+          <>
             <button
-              className="btn flex-1"
-              disabled={!hook.trim() || hook.trim() === v.recipe.hook_text}
-              onClick={() => props.onEditHook(hook.trim())}
-            >
-              Save and re-render
-            </button>
-            <button
-              className="btn-ghost"
+              type="button"
+              className="btn-pill-dark is-wide"
+              disabled={busy || (!!posted && posted.status !== 'failed')}
               onClick={() => {
-                setHook(v.recipe.hook_text)
-                setEditing(false)
+                setBusy(true)
+                setMsg(null)
+                api<TestT>(`/tests/${test.id}/post-winner`, { method: 'POST' })
+                  .then(setTest, (e) => setMsg(e.message))
+                  .finally(() => setBusy(false))
               }}
             >
-              Cancel
+              <span>{posted && posted.status !== 'failed' ? 'Posting to your followers…' : posted ? 'Try posting the winner again' : 'Post the winner to your followers'}</span>
+              {ARROW}
             </button>
-          </div>
-        </div>
-      ) : (
-        <button className="block w-full text-left font-medium" onClick={() => setEditing(true)}>
-          “{v.recipe.hook_text}” <span className="text-sm font-normal text-stone-400 underline">edit</span>
-        </button>
-      )}
-      <div>
-        <label className="label">Caption</label>
-        <textarea className="input text-sm" rows={3} value={caption} onChange={(e) => setCaption(e.target.value)} />
-      </div>
-      <div className="flex gap-2">
-        <button
-          className="btn flex-1"
-          disabled={!v.render_path || busy || editing}
-          onClick={() => {
-            setBusy(true)
-            props.onApprove(caption).finally(() => setBusy(false))
-          }}
-        >
-          Approve
-        </button>
-        {props.onSkip && (
-          <button className="btn-ghost" onClick={props.onSkip}>
-            Later
-          </button>
+            <p className="btn-caption">
+              {posted?.status === 'failed' ? "Instagram didn't take it. You can try again." : 'This posts it now as an ordinary reel that your followers see.'}
+            </p>
+          </>
         )}
+        <button type="button" className="btn-pill-outline" onClick={() => nav(back)}>
+          <span>{won ? 'Test another opening on this' : 'Run another round on this idea'}</span>
+          {ARROW}
+        </button>
+        <ErrorText error={msg} />
       </div>
-    </div>
+    </Flow>
   )
 }
 
@@ -1616,11 +2119,12 @@ function Root() {
     if (!me.display_name) return <Profile onDone={loadMe} />
     // Instagram before the questions: it is the step most likely to need fixing, so find out early.
     if (!me.instagram) return <Connect />
-    if (!me.onboarding?.viewer) return <Onboarding name={me.display_name} onDone={loadMe} />
+    if (!me.onboarding?.viewer) return <Onboarding name={me.display_name} me={me} onDone={loadMe} />
     return (
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
-        <Route path="/reels" element={<ReelsPage />} />
+        <Route path="/reels" element={<ReelsPage me={me} />} />
+        <Route path="/ideas" element={<IdeasPage me={me} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />
