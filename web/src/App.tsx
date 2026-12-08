@@ -2327,6 +2327,11 @@ function Results({ test, setTest, back }: { test: TestT; setTest: (t: TestT) => 
             <p className="btn-caption">
               {posted?.status === 'failed' ? "Instagram didn't take it. You can try again." : 'This posts it now as an ordinary reel that your followers see.'}
             </p>
+            {!posted && (
+              <p className="btn-caption">
+                It is the same video as the trial reel, posted a second time. If the trial reel is still up, sharing that one with everyone in the Instagram app avoids a repeat.
+              </p>
+            )}
           </>
         )}
         {!won && !beatUsual && (
@@ -2855,7 +2860,8 @@ function NumbersPage({ me }: { me: Me }) {
 
 // ---------- schedule an ordinary reel ----------
 
-type Planned = { id: string; caption: string; status: string; scheduled_for: string | null; duration_s: number | null; notes: string[]; preview_url: string | null; permalink: string | null; problem: string | null }
+type Planned = { id: string; caption: string; status: string; scheduled_for: string | null; duration_s: number | null; notes: string[]; preview_url: string | null; permalink: string | null; problem: string | null; similar: Similar[]; held: boolean }
+type Similar = { level: 'same' | 'close'; why: string[]; scheduled: boolean; caption: string | null; permalink: string | null; when: string | null; trial: boolean }
 type PlannedList = { timezone: string; best_time: null | { daypart: string | null; hour: number | null; weekday: string | null; enough: boolean }; posts: Planned[] }
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -2881,11 +2887,18 @@ function PlannedCard({ p, best, reload }: { p: Planned; best: PlannedList['best_
   const [when, setWhen] = useState(p.scheduled_for ? toInput(new Date(p.scheduled_for)) : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [held, setHeld] = useState(false)
   const send = (body: object) => {
     setBusy(true)
     setError(null)
-    return api(`/planned/${p.id}`, { method: 'PATCH', body })
-      .then(reload, (e) => setError(e.message))
+    return api<Planned>(`/planned/${p.id}`, { method: 'PATCH', body })
+      .then(
+        (out) => {
+          setHeld(out.held)
+          reload()
+        },
+        (e) => setError(e.message),
+      )
       .finally(() => setBusy(false))
   }
   const remove = () => api(`/planned/${p.id}`, { method: 'DELETE' }).then(reload, (e) => setError(e.message))
@@ -2913,6 +2926,9 @@ function PlannedCard({ p, best, reload }: { p: Planned; best: PlannedList['best_
         {p.status === 'scheduled' && <span className="tag tag-test">Scheduled</span>}
       </div>
       {p.problem && <p className="next-text">{p.problem}</p>}
+      {p.similar.map((m, i) => (
+        <SimilarNote key={i} m={m} />
+      ))}
       <div className="version-edit">
         {p.preview_url && <video src={mediaPath(p.preview_url)} muted playsInline controls preload="metadata" style={{ maxHeight: 320, objectFit: 'contain', background: '#111' }} />}
         {p.notes.map((n) => (
@@ -2951,8 +2967,39 @@ function PlannedCard({ p, best, reload }: { p: Planned; best: PlannedList['best_
             Remove
           </button>
         </div>
+        {held && when && (
+          <div className="similar-note is-same">
+            <strong>We haven’t scheduled this.</strong>
+            <span>It repeats something you’ve already posted. Change the video or the caption, or post it anyway.</span>
+            <button type="button" className="link-quiet" disabled={busy} onClick={() => send({ caption, scheduled_for: new Date(when).toISOString(), anyway: true })}>
+              Schedule it anyway
+            </button>
+          </div>
+        )}
         <ErrorText error={error} />
       </div>
+    </div>
+  )
+}
+
+// A reel that repeats an earlier one: say what matches, and which post it was.
+function SimilarNote({ m }: { m: Similar }) {
+  const video = m.why.includes('video')
+  const what = video ? 'the same video' : m.why.includes('caption') && m.level === 'same' ? 'the same caption and length' : m.why.includes('caption') ? 'the same caption' : 'almost the same caption'
+  const which = m.scheduled ? 'a reel you’ve already scheduled' : `${m.trial ? 'a trial reel' : 'a reel'} you posted${m.when ? ` on ${new Date(m.when).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : ''}`
+  return (
+    <div className={`similar-note ${m.level === 'same' ? 'is-same' : ''}`}>
+      <strong>{m.level === 'same' ? 'This looks like a repeat.' : 'This is close to an earlier reel.'}</strong>
+      <span>
+        It has {what} as {which}
+        {m.caption ? `: “${m.caption}”` : ''}. Instagram shows repeats to fewer people, and accounts that keep reposting can stop being recommended.{' '}
+        {m.level === 'same' ? (video ? 'Use different footage, or leave this one out.' : 'Change the caption, or leave this one out.') : 'A fresh caption is enough.'}
+      </span>
+      {m.permalink && (
+        <a className="link-quiet" href={m.permalink} target="_blank" rel="noreferrer">
+          See the earlier reel
+        </a>
+      )}
     </div>
   )
 }

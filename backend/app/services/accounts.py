@@ -211,7 +211,9 @@ def ingest_back_catalogue(
     token = token_for(session, acct, ig, cipher, now)
     record_followers(session, acct, ig, token, now)
     new = 0
+    links: dict[str, str] = {}
     for item in ig.list_reels(token, acct.ig_user_id, limit=AUDIT_REEL_CAP):
+        links[item.ig_media_id] = item.media_url or ""
         post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))
         if post is None:
             post = Post(
@@ -251,6 +253,12 @@ def ingest_back_catalogue(
                 TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id)
             )
     session.flush()
+    try:
+        from app.services import similar
+
+        similar.fingerprint_backlog(session, acct, links)
+    except Exception as exc:
+        log.info("could not fingerprint reels for %s: %s", acct.id, exc)
     return new
 
 

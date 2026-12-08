@@ -45,7 +45,7 @@ from app.models import (
     Verdict,
     VerdictCall,
 )
-from app.services import notify
+from app.services import notify, similar
 from app.services.accounts import raise_alert, token_for
 
 MAX_ATTEMPTS = 3
@@ -265,6 +265,7 @@ def execute_attempt(
     )
     session.add(post)
     session.flush()
+    similar.stamp(post, storage.source(variant.render_path))
     attempt.post_id = post.id
     attempt.status = PublishStatus.PUBLISHED
     attempt.error_code = attempt.error = None

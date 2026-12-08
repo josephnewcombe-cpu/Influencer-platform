@@ -228,3 +228,50 @@ def test_a_reel_the_creator_schedules_posts_once_at_its_time(session, fake_ig, c
     post = planner.publish(session, planned, fake_ig, cipher, store, now=later, sleep=lambda s: None)
     assert planned.status == "published" and (post.is_trial, post.variant_id, post.caption) == (False, None, "Hello")
     assert planner.due(session, later) == []  # it never posts twice
+
+
+def test_the_same_footage_is_recognised_after_a_re_export_and_a_repeat_is_flagged(session, fake_ig, cipher, tmp_path):
+    import subprocess
+    from datetime import UTC, datetime
+
+    from app.domain.fingerprint import same_video, video_fingerprint
+    from app.models import PlannedPost, Post
+    from app.services import planner, similar
+    from tests.conftest import make_clip
+
+    first = make_clip(tmp_path / "first.mp4", seconds=6)
+    again = tmp_path / "again.mp4"  # the same reel, exported smaller and more compressed
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-i", str(first), "-vf", "scale=540:960", "-crf", "34", str(again)], check=True
+    )
+    other = tmp_path / "other.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=size=720x1280:rate=30", "-t", "6", str(other)],
+        check=True,
+    )
+    fp = video_fingerprint(str(first), 6)
+    assert len(fp) == 6 and same_video(fp, video_fingerprint(str(again), 6))
+    assert not same_video(fp, video_fingerprint(str(other), 6))
+
+    creator, concept, test, posts, when, win_hook = run_round(session, fake_ig, cipher, tmp_path, winning_hook_index=1)
+    now = datetime.now(UTC)
+    old = session.scalars(select(Post)).first()
+    old.fingerprint, old.caption, old.duration_s, old.published_at = fp, "Three things I wish I knew sooner", 6.0, now
+
+    def matches(caption, duration, prints):
+        return [(m["level"], m["why"]) for m in similar.find(session, creator.id, caption, duration, prints, now=now)]
+
+    assert matches("Brand new words", 6.0, video_fingerprint(str(again), 6))[0] == ("same", ["video", "length"])
+    assert matches("three things I wish I knew sooner!", 6.0, None)[0] == ("same", ["caption", "length"])
+    assert matches("Three things I wish I knew sooner", 14.0, None)[0] == ("close", ["caption"])
+    assert matches("Something else entirely today", 6.0, video_fingerprint(str(other), 6)) == []
+
+    # Two copies of one reel on the schedule is the same mistake.
+    a = PlannedPost(creator_id=creator.id, storage_path="a.mp4", caption="x", status="ready", fingerprint=fp)
+    b = PlannedPost(creator_id=creator.id, storage_path="b.mp4", caption="y", status="ready")
+    session.add_all([a, b])
+    session.flush()
+    planner.schedule(session, a, now + timedelta(hours=2), now)
+    other_fp = video_fingerprint(str(other), 6)
+    found = similar.find(session, creator.id, "y", 6.0, other_fp and fp, planned_id=b.id, now=now)
+    assert found[0]["scheduled"] is True and found[0]["level"] == "same"

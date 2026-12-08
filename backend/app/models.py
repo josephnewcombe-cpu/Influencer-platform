@@ -360,6 +360,8 @@ class Post(Base):
     duration_s: Mapped[float | None] = mapped_column(Float)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     is_trial: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Frame hashes of the video, to spot the same footage being posted again.
+    fingerprint: Mapped[list | None] = mapped_column(JSONType)
     # The API never reports graduation, so we record when the creator tells us.
     graduated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -509,6 +511,7 @@ class PlannedPost(Base):
     caption: Mapped[str] = mapped_column(Text, default="", server_default="")
     duration_s: Mapped[float | None] = mapped_column(Float)
     notes: Mapped[list] = mapped_column(JSONType, default=list)
+    fingerprint: Mapped[list | None] = mapped_column(JSONType)
     # uploading, ready (not yet given a time), scheduled, published, failed, cancelled
     status: Mapped[str] = mapped_column(String(16), default="uploading", server_default="uploading")
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

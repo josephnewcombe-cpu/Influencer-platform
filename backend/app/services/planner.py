@@ -122,6 +122,7 @@ def publish(
         ig_media_id=media_id,
         caption=planned.caption,
         duration_s=planned.duration_s,
+        fingerprint=planned.fingerprint,
         published_at=now,
         is_trial=False,
     )

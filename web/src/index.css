@@ -1828,3 +1828,26 @@ button.wait-item, a.wait-item { cursor: pointer; }
 .option-item.is-picked { border-color: var(--border-highlight); }
 .options-nudges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .field-group .link-quiet { align-self: flex-start; margin-top: 6px; }
+
+/* A reel that repeats an earlier one */
+.similar-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 20px;
+  border: 1px solid var(--border-card);
+  background: var(--bg-card);
+  font-size: 14px;
+  line-height: 20px;
+}
+.similar-note.is-same {
+  border-color: var(--border-ideas);
+}
+.similar-note strong {
+  font-weight: 600;
+}
+.similar-note.is-same strong {
+  color: var(--accent-count);
+}

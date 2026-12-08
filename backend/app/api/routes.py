@@ -18,6 +18,7 @@ from app.api.auth import current_creator, end_session, is_reviewer, require_revi
 from app.config import get_settings
 from app.db import get_session
 from app.domain import render
+from app.domain.fingerprint import video_fingerprint
 from app.domain.verdict import LEAD_METRIC_FOR_GOAL, boost_candidates, build_baseline
 from app.integrations.crypto import get_cipher
 from app.integrations.instagram import InstagramError, get_instagram_client
@@ -61,6 +62,7 @@ from app.services import (
     planner,
     publisher,
     remix,
+    similar,
     themes,
     verdicts,
 )
@@ -411,6 +413,8 @@ class PlannedIn(BaseModel):
     caption: str | None = Field(default=None, max_length=2200)
     scheduled_for: datetime | None = None
     unschedule: bool = False
+    # Schedule it even though it matches something already posted.
+    anyway: bool = False
 
 
 def _planned(session: Session, planned_id: uuid.UUID, creator: Creator) -> PlannedPost:
@@ -420,9 +424,19 @@ def _planned(session: Session, planned_id: uuid.UUID, creator: Creator) -> Plann
     return p
 
 
-def _planned_out(session: Session, p: PlannedPost) -> dict:
+def _too_similar(session: Session, p: PlannedPost) -> list[dict]:
+    """Posts already up, and other reels waiting to go out, that this one repeats."""
+    if p.status == "published":
+        return []
+    return similar.find(session, p.creator_id, p.caption, p.duration_s, p.fingerprint, planned_id=p.id)
+
+
+def _planned_out(session: Session, p: PlannedPost, held: bool = False) -> dict:
     post = session.get(Post, p.post_id) if p.post_id else None
     return {
+        "similar": _too_similar(session, p),
+        # True when we did not schedule it because it repeats an earlier post.
+        "held": held,
         **_row(p, "id", "caption", "status", "scheduled_for", "duration_s", "notes", "created_at"),
         "preview_url": get_storage().public_url(p.storage_path, ttl_s=3600) if p.status != "published" else None,
         "permalink": post.permalink if post else None,
@@ -494,6 +508,7 @@ def planned_uploaded(
         else:
             problems = render.clip_problems(probe, min_s=3.0)
             p.duration_s, p.notes = probe.duration_s, render.clip_notes(probe)
+            p.fingerprint = video_fingerprint(storage.source(p.storage_path), probe.duration_s) or None
     if problems:
         storage.delete(p.storage_path)
         session.delete(p)
@@ -516,16 +531,21 @@ def edit_planned(
         raise HTTPException(400, "This reel has already been posted.")
     if body.caption is not None:
         p.caption = body.caption
+    held = False
     try:
         if body.unschedule:
             planner.schedule(session, p, None)
         elif body.scheduled_for is not None:
-            planner.schedule(session, p, body.scheduled_for)
+            session.flush()
+            # A repeat of something already posted needs the creator to say "post it anyway".
+            held = not body.anyway and any(m["level"] == "same" for m in _too_similar(session, p))
+            if not held:
+                planner.schedule(session, p, body.scheduled_for)
     except planner.PlanError as exc:
         session.rollback()
         raise HTTPException(400, str(exc)) from exc
     session.commit()
-    return _planned_out(session, p)
+    return _planned_out(session, p, held=held)
 
 
 @router.delete("/planned/{planned_id}", status_code=204)
