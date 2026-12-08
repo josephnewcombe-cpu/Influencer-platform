@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.tags import PATTERN_KEYS
-from app.models import Creator, IgAccount, Post, TagSet
+from app.models import Creator, FollowerDay, IgAccount, Post, TagSet
 
 MIN_TRIALS = 3
 MIN_GROUP = 3  # trials sharing a trait before it is compared
@@ -49,6 +49,14 @@ def summary(session: Session, creator: Creator) -> dict | None:
     if len(rows) < MIN_TRIALS:
         return None
     usual = statistics.median(s.views for _, s, _ in rows)
+    # Instagram gives new followers per day, not per reel. So each reel carries the day's figure
+    # and how many reels went out that day, and the creator can judge how to split it.
+    gained = {
+        d.day: d.gained
+        for d in session.scalars(select(FollowerDay).where(FollowerDay.ig_account_id.in_(acct_ids)))
+        if d.gained is not None
+    }
+    all_days = [p.published_at.date() for p in session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids)))]
 
     def card(post: Post, snap) -> dict:
         return {
@@ -61,6 +69,8 @@ def summary(session: Session, creator: Creator) -> dict | None:
             "shares": snap.shares or 0,
             "saves": snap.saves or 0,
             "times_usual": round(snap.views / usual, 1) if usual else None,
+            "follows_that_day": gained.get(post.published_at.date()),
+            "reels_that_day": all_days.count(post.published_at.date()),
             "shared": post.graduated_at is not None,
         }
 

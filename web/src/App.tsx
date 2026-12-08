@@ -693,7 +693,7 @@ type Creative =
     }
 const CREATIVE_AREA: Record<string, string> = { message: 'What you talk about', viewer: 'Who you talk to', tone: 'How you sound', look: 'How it looks', aim: 'What each reel is for', ending: 'What you ask for' }
 
-type TrialReel = { post_id: string; caption: string | null; permalink: string | null; published_at: string; views: number; shares: number; saves: number; times_usual: number | null; shared: boolean }
+type TrialReel = { post_id: string; caption: string | null; permalink: string | null; published_at: string; views: number; shares: number; saves: number; times_usual: number | null; shared: boolean; follows_that_day: number | null; reels_that_day: number }
 type Trials =
   | { trials: 0 }
   | { trials: number; since: string; usual_views: number; described: number; strong: number; best: TrialReel[]; to_share: TrialReel[]; patterns: { finding: string; trials: number; outcome: 'works' | 'avoid' }[] }
@@ -705,7 +705,8 @@ function TrialsCard({ t }: { t: Exclude<Trials, { trials: 0 }> }) {
     <div key={r.post_id} className="finding-item">
       <p className="finding-text">{r.caption || `Trial from ${day(r.published_at)}`}</p>
       <span className="finding-meta">
-        {r.views.toLocaleString()} views{r.times_usual ? `, ${r.times_usual}x your usual trial` : ''} · {r.shares} shares · {r.saves} saves · {day(r.published_at)}
+        {r.views.toLocaleString()} views{r.times_usual ? `, ${r.times_usual}x your usual trial` : ''} · {r.shares} shares · {r.saves} saves
+        {r.follows_that_day != null ? ` · ${r.follows_that_day} new followers that day${r.reels_that_day > 1 ? ` (across ${r.reels_that_day} reels)` : ''}` : ''} · {day(r.published_at)}
         {r.permalink && (
           <>
             {' · '}
