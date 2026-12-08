@@ -68,6 +68,9 @@ class MediaItem:
     media_url: str | None = None
     thumbnail_url: str | None = None
     is_reel: bool = True
+    # False for a reel kept off the profile grid. Instagram has no trial flag; a trial reel is
+    # one of these, so it is how we recognise trials posted outside this app. None when unknown.
+    shared_to_feed: bool | None = None
 
 
 @dataclass

@@ -356,3 +356,49 @@ def test_setup_progress_moves_through_its_steps_and_emails_once_when_ready(sessi
     assert len(mailer.notices) == 1 and "reels are read" in mailer.notices[0][1].lower()
     setup.begin(acct, now)  # signing in again later does not restart it
     assert setup.status(session, acct, now)["status"] == "ready"
+
+
+def test_reels_kept_off_the_grid_are_read_as_trials_and_views_stand_in_for_missing_reach(session, fake_ig, cipher):
+    from datetime import UTC, datetime
+
+    from app.integrations.instagram.client import InsightValues, MediaItem
+    from app.models import Creator, IgAccount, MetricSnapshot
+    from app.services import accounts
+
+    creator = Creator(email="trials@example.com")
+    session.add(creator)
+    session.flush()
+    acct = IgAccount(
+        creator_id=creator.id, ig_user_id="ig-trials", username="t", token_ciphertext=cipher.encrypt("tok")
+    )
+    session.add(acct)
+    session.flush()
+    now = datetime.now(UTC)
+    items = [
+        MediaItem("m-trial", "A trial", now - timedelta(days=2), shared_to_feed=False),
+        MediaItem("m-main", "A main reel", now - timedelta(days=3), shared_to_feed=True),
+        MediaItem("m-unknown", "No word from Instagram", now - timedelta(days=4)),
+    ]
+
+    class Ig:
+        def __getattr__(self, name):
+            return getattr(fake_ig, name)
+
+        def list_reels(self, token, ig_user_id, limit=50):
+            return items
+
+        def insights(self, token, media_id):
+            return InsightValues(views=4000, reach=0, shares=40, saves=8)
+
+        def comments(self, *a, **k):
+            return []
+
+    assert accounts.ingest_back_catalogue(session, acct, Ig(), cipher, None, now) == 3
+    by = {p.ig_media_id: p for p in session.scalars(select(Post).where(Post.ig_account_id == acct.id))}
+    assert [by[m].is_trial for m in ("m-trial", "m-main", "m-unknown")] == [True, False, False]
+    snap = session.scalars(select(MetricSnapshot).where(MetricSnapshot.post_id == by["m-trial"].id)).one()
+    assert (snap.reach, snap.non_follower_only) == (4000, True)
+
+    items[0] = MediaItem("m-trial", "A trial", now - timedelta(days=2), shared_to_feed=True)  # she shared it
+    accounts.ingest_back_catalogue(session, acct, Ig(), cipher, None, now)
+    assert by["m-trial"].is_trial and by["m-trial"].graduated_at == now

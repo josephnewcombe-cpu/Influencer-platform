@@ -73,6 +73,11 @@ def tag_post(session: Session, post: Post, model: ModelClient, source: str | Non
             video_path=path or post.ig_media_id,
             caption=post.caption or "",
         )
+        if path and not post.fingerprint:
+            # The file is here anyway: note its length and footage, to spot a repeat later.
+            from app.services import similar
+
+            similar.stamp(post, path)
     ts = session.scalar(select(TagSet).where(TagSet.post_id == post.id))
     if ts is None:
         ts = TagSet(post_id=post.id, variant_id=post.variant_id)
@@ -85,7 +90,7 @@ def tag_post(session: Session, post: Post, model: ModelClient, source: str | Non
     return ts
 
 
-def sources_for_account(session: Session, acct: IgAccount, ig, token: str, storage, limit: int = 50) -> dict:
+def sources_for_account(session: Session, acct: IgAccount, ig, token: str, storage, limit: int = 150) -> dict:
     """Where to read each untagged post's video from: {post_id: path or link}."""
     out: dict = {}
     links = {m.ig_media_id: m.media_url for m in ig.list_reels(token, acct.ig_user_id, limit=limit)}

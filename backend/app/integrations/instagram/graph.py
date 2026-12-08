@@ -183,7 +183,8 @@ class GraphInstagramClient:
 
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []
-        params = {"fields": "id,caption,media_product_type,permalink,timestamp,media_url,thumbnail_url", "limit": 50}
+        fields = "id,caption,media_product_type,is_shared_to_feed,permalink,timestamp,media_url,thumbnail_url"
+        params = {"fields": fields, "limit": 50}
         path = f"{ig_user_id}/media"
         while path and len(out) < limit:
             data = self._call("GET", path, token, **params)
@@ -198,6 +199,7 @@ class GraphInstagramClient:
                         m.get("permalink"),
                         m.get("media_url"),
                         m.get("thumbnail_url"),
+                        shared_to_feed=m.get("is_shared_to_feed"),
                     )
                 )
             after = data.get("paging", {}).get("cursors", {}).get("after")

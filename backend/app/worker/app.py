@@ -110,7 +110,10 @@ def ingest_account(account_id: str) -> int:
             acct = s.get(IgAccount, uuid.UUID(account_id))
             new = ingest_back_catalogue(s, acct, ig, cipher, model)
             creator_id = str(acct.creator_id)
-            setup.mark(acct, ingested_at=True, failed_at=None)
+            if (acct.setup or {}).get("more"):
+                setup.mark(acct, failed_at=None)
+            else:
+                setup.mark(acct, ingested_at=True, failed_at=None)
     except Exception:
         with unit_of_work() as s:  # say so on the creator's screen instead of leaving it spinning
             acct = s.get(IgAccount, uuid.UUID(account_id))
@@ -125,6 +128,11 @@ def ingest_account(account_id: str) -> int:
             moments.scan(s, s.get(Creator, uuid.UUID(creator_id)))
     except Exception:
         log.exception("could not look for good news for %s", creator_id)
+    with unit_of_work() as s:
+        unfinished = bool((s.get(IgAccount, uuid.UUID(account_id)).setup or {}).get("more"))
+    if unfinished:
+        ingest_account.defer(account_id=account_id)  # a long history is read over several runs
+        return new
     detect_audiences.defer(creator_id=creator_id)
     tag_account.defer(account_id=account_id)
     return new

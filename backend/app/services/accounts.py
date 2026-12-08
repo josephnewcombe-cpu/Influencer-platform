@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select
@@ -25,11 +26,13 @@ from app.models import (
     SnapshotAge,
     TagSet,
 )
+from app.services import setup
 
 log = logging.getLogger(__name__)
 
 REFRESH_WINDOW = timedelta(days=7)
-AUDIT_REEL_CAP = 50
+AUDIT_REEL_CAP = 150  # far enough back to take in a creator's run of trial reels
+INGEST_BUDGET_S = 540  # one run must end well inside the worker's request limit
 
 
 class AccountUnavailable(Exception):
@@ -150,7 +153,9 @@ def snapshot_from_insights(post: Post, age: SnapshotAge, ins, now: datetime) -> 
         taken_at=now,
         non_follower_only=non_follower_only,
         views=ins.views,
-        reach=ins.reach,
+        # Instagram reports no reach for some accounts. Views then stands in, so rates still compare
+        # one reel with another, a little lower than a true per-person rate would be.
+        reach=ins.reach or ins.views,
         likes=ins.likes,
         comments=ins.comments,
         saves=ins.saves,
@@ -211,10 +216,15 @@ def ingest_back_catalogue(
     token = token_for(session, acct, ig, cipher, now)
     record_followers(session, acct, ig, token, now)
     new = 0
-    links: dict[str, str] = {}
+    started = time.monotonic()
+    resumed = bool((acct.setup or {}).get("more"))  # carrying on a read that ran out of time
+    setup.mark(acct, now, more=None)
     for item in ig.list_reels(token, acct.ig_user_id, limit=AUDIT_REEL_CAP):
-        links[item.ig_media_id] = item.media_url or ""
+        if time.monotonic() - started > INGEST_BUDGET_S:
+            setup.mark(acct, now, more=True)  # the worker picks up where this run stopped
+            break
         post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))
+        known = post is not None
         if post is None:
             post = Post(
                 ig_account_id=acct.id,
@@ -228,9 +238,17 @@ def ingest_back_catalogue(
             new += 1
         if item.thumbnail_url:
             post.thumbnail_url = item.thumbnail_url
-        if not session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id)):
+        if post.variant_id is None and item.shared_to_feed is not None:
+            # A reel we did not post ourselves: kept off the grid means it is (or was) a trial.
+            if post.is_trial and item.shared_to_feed and post.graduated_at is None:
+                post.graduated_at = now  # she has since shared it with everyone
+            elif not known or not post.is_trial:
+                post.is_trial = not item.shared_to_feed
+        has_numbers = session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id))
+        if not has_numbers:
             session.add(snapshot_from_insights(post, SnapshotAge.BACKFILL, ig.insights(token, item.ig_media_id), now))
-        store_comments(session, post, ig.comments(token, item.ig_media_id, acct.username))
+        if not (resumed and known and has_numbers):
+            store_comments(session, post, ig.comments(token, item.ig_media_id, acct.username))
         # Reels with a video link are tagged from the video itself, one at a time, by
         # app.services.tagging; here only what has no video to watch is tagged, from its caption.
         watchable = (item.media_url or "").startswith("http")
@@ -253,12 +271,6 @@ def ingest_back_catalogue(
                 TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id)
             )
     session.flush()
-    try:
-        from app.services import similar
-
-        similar.fingerprint_backlog(session, acct, links)
-    except Exception as exc:
-        log.info("could not fingerprint reels for %s: %s", acct.id, exc)
     return new
 
 
