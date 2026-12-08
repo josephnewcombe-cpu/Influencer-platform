@@ -30,12 +30,12 @@ def storage(tmp_path):
     return LocalStorage(str(tmp_path))
 
 
-def setup_test(session, ig, cipher, followers=1500):
+def setup_test(session, ig, cipher, followers=1500, login="tester"):
     creator = Creator(display_name="Test creator")
     session.add(creator)
     session.flush()
     ig.add_account("tester")  # unrelated account so ids differ
-    acct = accounts.connect_account(session, creator, "tester", ig, cipher)
+    acct = accounts.connect_account(session, creator, login, ig, cipher)
     ig.accounts[acct.ig_user_id].followers_count = followers
     acct.followers_count = followers
     concept = Concept(creator_id=creator.id, idea="bedtime with a toddler")
@@ -158,6 +158,30 @@ def test_collector_snapshots_and_marks_audience(session, fake_ig, cipher, storag
     assert snaps[(posts[0].id, SnapshotAge.H24)].non_follower_only
     assert not snaps[(posts[0].id, SnapshotAge.H72)].non_follower_only  # graduated: mixed audience
     assert snaps[(posts[1].id, SnapshotAge.H72)].non_follower_only
+
+
+def test_one_broken_account_does_not_stop_everyone_elses_results(session, fake_ig, cipher, storage):
+    """One creator's expired token or disconnected account must not hold up anyone else."""
+    _, broken, test_a, variants_a = setup_test(session, fake_ig, cipher, login="broken")
+    _, gone, test_b, variants_b = setup_test(session, fake_ig, cipher, login="gone")
+    _, fine, test_c, variants_c = setup_test(session, fake_ig, cipher, login="fine")
+    for test, variants in ((test_a, variants_a), (test_b, variants_b), (test_c, variants_c)):
+        approve_all(session, variants)
+        publisher.schedule_test(session, test, NOW.date(), time(9), seed=2)
+    posts = [p for p in publish_all(session, fake_ig, cipher, storage, NOW) if p]
+    assert len(posts) == 6
+
+    token = cipher.decrypt(broken.token_ciphertext)
+    fake_ig.expired_tokens.add(token)
+    accounts.deauthorise(session, gone)
+    assert collector.run_collector(session, fake_ig, cipher, now=NOW + timedelta(hours=25)) == 2
+    collected = set(session.scalars(select(Post.ig_account_id).join(MetricSnapshot)))
+    assert collected == {fine.id}
+
+    fake_ig.expired_tokens.discard(token)  # the creator reconnects: their reels catch up next run
+    assert collector.run_collector(session, fake_ig, cipher, now=NOW + timedelta(hours=26)) == 2
+    collected = set(session.scalars(select(Post.ig_account_id).join(MetricSnapshot)))
+    assert collected == {fine.id, broken.id}
 
 
 def test_token_encrypted_and_data_deletion_cascades(session, fake_ig, cipher):

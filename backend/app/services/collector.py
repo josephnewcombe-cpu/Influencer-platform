@@ -6,6 +6,7 @@ graduates a trial are marked non_follower_only; later ones are mixed audience.
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -16,6 +17,8 @@ from app.integrations.instagram import InstagramClient
 from app.models import IgAccount, MetricSnapshot, Post, SnapshotAge
 from app.services.accounts import snapshot_from_insights, store_comments, token_for
 
+log = logging.getLogger(__name__)
+
 AGES = {SnapshotAge.H24: timedelta(hours=24), SnapshotAge.H72: timedelta(hours=72), SnapshotAge.D7: timedelta(days=7)}
 # A snapshot taken this long after its target time is flagged as late.
 LATE_AFTER = timedelta(hours=6)
@@ -23,8 +26,16 @@ LATE_AFTER = timedelta(hours=6)
 
 def due_snapshots(session: Session, now: datetime) -> list[tuple[Post, SnapshotAge]]:
     out = []
+    # Accounts that have been disconnected cannot be read, so their reels wait until they reconnect.
     posts = session.scalars(
-        select(Post).where(Post.variant_id.is_not(None), Post.published_at >= now - timedelta(days=8))
+        select(Post)
+        .join(IgAccount, Post.ig_account_id == IgAccount.id)
+        .where(
+            Post.variant_id.is_not(None),
+            Post.published_at >= now - timedelta(days=8),
+            IgAccount.disconnected_at.is_(None),
+            IgAccount.token_ciphertext.is_not(None),
+        )
     )
     for post in posts:
         have = {s.age for s in session.scalars(select(MetricSnapshot).where(MetricSnapshot.post_id == post.id))}
@@ -59,6 +70,14 @@ def run_collector(session: Session, ig: InstagramClient, cipher: TokenCipher, no
     now = now or datetime.now(UTC)
     n = 0
     for post, age in due_snapshots(session, now):
-        take_snapshot(session, post, age, ig, cipher, now)
+        # Each reading stands alone: an expired token, a rate limit or a network error on one
+        # creator's reel must not stop everyone else's results. That reel is tried again on the
+        # next run.
+        try:
+            with session.begin_nested():
+                take_snapshot(session, post, age, ig, cipher, now)
+        except Exception:
+            log.exception("could not collect %s numbers for post %s", age.value, post.id)
+            continue
         n += 1
     return n
