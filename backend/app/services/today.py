@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import statistics
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -337,7 +338,7 @@ def _opening(raw, evidence: list[dict], plan: dict, creator: Creator, own: list[
         "line": line,
         "type": kind,
         "type_name": HOOK_NAMES.get(kind or "", "").split(" (")[0] or None,
-        "why": " ".join(str(raw.get("why") or "").split())[:240],
+        "why": no_claims(str(raw.get("why") or ""))[:240],
         "evidence": unique[:4],
     }
 
@@ -349,9 +350,54 @@ def _openings(
     for raw in raws:
         o = _opening(raw, evidence, plan, creator, own)
         # A new test needs new words: an opening she has posted or turned down is not a variation.
-        if o and _plain(o["line"]) not in taken and _plain(o["line"]) not in {_plain(x["line"]) for x in out}:
+        if o and not near_repeat(o["line"], taken) and not near_repeat(o["line"], {x["line"] for x in out}):
             out.append(o)
     return out
+
+
+SIMILAR = 0.6  # wording this close to a line she has used is a repeat, not a new opening
+SAME_START = 5  # nor is a line that opens with the same five words
+
+
+def near_repeat(line: str, others) -> bool:
+    """True if the line is the same as, or a light rewording of, any of the others."""
+    mine = _plain(line)
+    start = mine.split()[:SAME_START]
+    for other in others:
+        theirs = _plain(other)
+        if not theirs:
+            continue
+        if mine == theirs:
+            return True
+        # Short lines differ by a word or two and still mean different things, so only compare longer ones.
+        long_enough = min(len(mine.split()), len(theirs.split())) >= SAME_START
+        if long_enough and SequenceMatcher(None, mine, theirs).ratio() >= SIMILAR:
+            return True
+        if len(start) == SAME_START and theirs.split()[:SAME_START] == start:
+            return True
+    return False
+
+
+# Words that claim how something performed. The model never sees a number it could check them against,
+# so a sentence that makes such a claim is dropped; the numbers we show do that job.
+CLAIMS = re.compile(
+    r"\b(strongest|best|most|top|highest|biggest|travell?ed|performed|performs|viral|popular|outperform\w*|"
+    r"more views|did well|does well|worked best)\b",
+    re.IGNORECASE,
+)
+
+
+def no_claims(text: str) -> str:
+    """The text without any sentence that claims how something performed."""
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join((text or "").split()))
+    return " ".join(x for x in sentences if x and not CLAIMS.search(x))
+
+
+def lead_first(details: list[dict], lead: str | None) -> list[dict]:
+    """The kind of opening that wins for her first (it is the one Home shows), the wildcard last."""
+    if not lead:
+        return details
+    return sorted(details, key=lambda d: d.get("type") != lead)
 
 
 # ---- what she turned down ----
@@ -481,8 +527,8 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
     caption, _ = guard_numbers((found.get("caption") or "").strip(), own)
     if len(openings) < 2 or not caption:
         return None
-    details = details[:VERSIONS]
-    openings = openings[:VERSIONS]
+    details = lead_first(details, plan["lead_type"])[:VERSIONS]
+    openings = [d["line"] for d in details]
 
     based = [i for i in found.get("based_on") or [] if isinstance(i, int) and 0 <= i < len(evidence)]
     based = list(dict.fromkeys(based))[:3] or [0]
@@ -511,7 +557,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
 
     out = {
         "headline": (found.get("headline") or "").strip()[:140] or f"New words on your best clip, {len(openings)} ways",
-        "why": (found.get("why") or "").strip()[:600],
+        "why": no_claims(found.get("why") or "")[:600],
         "clip": clip,
         "openings": openings,
         "opening_details": details,

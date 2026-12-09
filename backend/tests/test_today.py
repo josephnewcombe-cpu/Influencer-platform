@@ -330,3 +330,21 @@ def test_theme_and_subject_labels_from_last_time_are_offered_back(session, fake_
 
     themes.detect_themes(session, creator, Spy())
     assert seen["previous"] == ["Both of us neurodivergent"]
+
+
+def test_near_repeats_of_her_own_lines_are_caught():
+    used = {"I genuinely thought I was just really, really bad at coping"}
+    assert today.near_repeat("I genuinely thought I was failing because my baby woke hourly", used)
+    assert today.near_repeat("i genuinely thought i was just really bad at coping!", used)
+    assert not today.near_repeat("The moment I stopped fighting bath time", used)
+
+
+def test_why_never_claims_how_something_performed_and_the_winning_kind_leads():
+    assert today.no_claims("This is your strongest quiet footage. It shows a calm walk.") == "It shows a calm walk."
+    details = [
+        {"line": "a", "type": "claim"},
+        {"line": "b", "type": "story_opener"},
+        {"line": "c", "type": "story_opener"},
+    ]
+    assert [d["line"] for d in today.lead_first(details, "story_opener")] == ["b", "c", "a"]
+    assert today.lead_first(details, None) == details
