@@ -194,6 +194,16 @@ class Creator(Base):
     hypotheses: Mapped[list[AudienceHypothesis]] = relationship(back_populates="creator")
 
 
+class PeriodicRun(Base):
+    """One row per run of a daily or weekly job, so each runs once per period. See app.worker.http."""
+
+    __tablename__ = "periodic_run"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    period: Mapped[str] = mapped_column(String(16), primary_key=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class LoginToken(Base):
     """A single-use emailed sign-in link. Only a hash of the token is stored."""
 
