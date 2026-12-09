@@ -212,6 +212,31 @@ def creative_audit(creator_id: str) -> int:
     return len(out["issues"]) if out else 0
 
 
+@app.periodic(cron="30 5 * * 1")
+@app.task(queue="analyse", queueing_lock="weekly_ideas")
+def weekly_ideas(timestamp: int) -> int:
+    """Monday morning: fresh ideas and a fresh read of what is working, for every connected creator.
+
+    New reels already trigger this through the audit. The weekly run covers the creator who has not
+    posted: results and comments on older reels keep moving, and last week's ideas go stale."""
+    from sqlalchemy import select
+
+    from app.models import IgAccount
+
+    with unit_of_work() as s:
+        ids = {
+            str(i)
+            for i in s.scalars(
+                select(IgAccount.creator_id).where(
+                    IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None)
+                )
+            )
+        }
+    for creator_id in ids:
+        next_reels.defer(creator_id=creator_id)
+    return len(ids)
+
+
 @app.task(queue="analyse")
 def next_reels(creator_id: str) -> int:
     """Turn what the reels, trials and comments show into a few ideas to make next."""
