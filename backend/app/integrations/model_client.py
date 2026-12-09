@@ -360,7 +360,6 @@ class FakeModelClient:
         self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
     ):
         about = (clips[0].get("about") or "this clip")[:40]
-        starts = ["Nobody tells you", "The moment I knew", "If this is you", "What I wish I knew about", "Be honest:"]
         return self._r(
             {
                 "clip": 0,
@@ -369,7 +368,13 @@ class FakeModelClient:
                 "why": "This clip already travelled, and your comments ask about the same thing.",
                 "openings": [
                     {
-                        "line": f"{starts[i % len(starts)]} {about.lower()}",
+                        "line": [
+                            f"Nobody tells you about {about.lower()}",
+                            "The moment I knew it had to change",
+                            "If this is your evening too, you're not alone",
+                            "What I wish I'd known a year ago",
+                            "Be honest: does yours do this?",
+                        ][i % 5],
                         "type": "story_opener" if i else "question",
                         "based_on": [i % len(evidence)],
                         "uses": ["comments"] if i == 0 else [],
