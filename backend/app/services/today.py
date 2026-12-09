@@ -17,19 +17,23 @@ Replaced once a day (or on request) and stored on the creator.
 
 from __future__ import annotations
 
+import re
 import statistics
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.fingerprint import same_video
 from app.integrations.model_client import ModelClient, logged_call
 from app.models import Creator, IgAccount, Post, TagSet
 
 VERSIONS = 5  # openings, so trial reels, per recommendation
 MAX_CLIPS = 8  # footage offered to the model to choose from
 MAX_EVIDENCE = 12
-REMEMBER = 6  # recent picks to steer away from, so each day brings something new
+REMEMBER = 6
+MAX_POSTINGS = 3  # footage already up this many times is not offered again
+LENGTH_MATCH_S = 0.5  # recent picks to steer away from, so each day brings something new
 STYLES = ("classic", "label", "shade")
 STYLE_NAMES = {
     "classic": "Bold white words with a dark outline",
@@ -42,11 +46,22 @@ def _plain(text: str | None) -> str:
     return " ".join("".join(c.lower() if c.isalnum() else " " for c in text or "").split())
 
 
+def _same_footage(a: Post, b: Post) -> bool:
+    """Two posts of the same clip: the frames match, or, where we have no frames, the length does."""
+    if a.fingerprint and b.fingerprint:
+        return same_video(a.fingerprint, b.fingerprint)
+    return bool(a.duration_s and b.duration_s and abs(a.duration_s - b.duration_s) <= LENGTH_MATCH_S)
+
+
 def clips(session: Session, creator: Creator) -> list[dict]:
     """The creator's own reels we watched and could reuse as footage, best first.
 
-    Ranked by views against the creator's usual reel. Talking-to-camera reels go last: new words
-    over someone speaking fight with what they say."""
+    Instagram is less likely to recommend footage that is already on Instagram, and an account that
+    keeps reposting can stop being recommended. So every clip carries how often it has been posted
+    (trial versions included), footage posted MAX_POSTINGS times or more is never offered, and
+    footage posted once comes before footage that has been reused. Within that, talking-to-camera
+    reels go last (new words over someone speaking fight with what they say), then the best results.
+    """
     from app.services.nextup import _reels
 
     reels = _reels(session, creator)
@@ -54,26 +69,31 @@ def clips(session: Session, creator: Creator) -> list[dict]:
         return []
     usual = statistics.median(r["views"] for r in reels) or 1
     acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    every = list(session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids))))
     watched = set(
         session.scalars(
-            select(TagSet.post_id).where(
-                TagSet.source == "video",
-                TagSet.post_id.in_(select(Post.id).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))),
-            )
+            select(TagSet.post_id).where(TagSet.source == "video", TagSet.post_id.in_([p.id for p in every]))
         )
     )
     # The same footage posted more than once counts once, under its best result.
-    best: dict[object, dict] = {}
-    for r in reels:
+    groups: list[list[dict]] = []
+    for r in sorted(reels, key=lambda r: r["views"], reverse=True):
         post = r["post"]
         if post.id not in watched or post.variant_id is not None:
             continue
-        key = round(post.duration_s, 1) if post.duration_s else post.id
-        if key not in best or r["views"] > best[key]["views"]:
-            best[key] = r
+        for g in groups:
+            if _same_footage(g[0]["post"], post):
+                g.append(r)
+                break
+        else:
+            groups.append([r])
     out = []
-    for r in best.values():
+    for g in groups:
+        r = g[0]
         post, tags = r["post"], r["tags"]
+        postings = sum(_same_footage(post, p) or p.id == post.id for p in every)
+        if postings >= MAX_POSTINGS:
+            continue
         out.append(
             {
                 "post_id": str(post.id),
@@ -90,10 +110,50 @@ def clips(session: Session, creator: Creator) -> list[dict]:
                 "thumbnail_url": post.thumbnail_url,
                 "published_at": post.published_at.isoformat(),
                 "seconds": round(post.duration_s) if post.duration_s else None,
+                "times_posted": postings,
             }
         )
-    out.sort(key=lambda c: (c["format"] == "talking_to_camera", -c["times_usual"]))
+    out.sort(key=lambda c: (c["times_posted"] > 1, c["format"] == "talking_to_camera", -c["times_usual"]))
     return out[:MAX_CLIPS]
+
+
+# Numbers in a caption: "20-45 minutes", "4cm", "four years". A number she never wrote is a detail
+# we would be inventing about her life, so it becomes a gap for her to fill.
+_UNITS = r"(?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|yrs?|times|cm|mm|m|km|kg|g|lbs?|ml|l|%|k)"
+_WORDS = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|"
+    r"hundred|a few|several)"
+)
+_NUMBER = re.compile(
+    rf"\b(?:\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*{_UNITS}?|{_WORDS}(?:\s*(?:-|–|to)\s*{_WORDS})?\s+{_UNITS})(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[–—]", "-", text.lower())).replace(" to ", "-").replace(" - ", "-")
+
+
+def guard_numbers(caption: str, own: list[str]) -> tuple[str, list[str]]:
+    """Replace numbers she has never written with a gap. Returns the caption and what was replaced."""
+    corpus = _norm(" ".join(own))
+    replaced: list[str] = []
+
+    def swap(m: re.Match) -> str:
+        found = m.group(0)
+        if re.search(rf"(?<![\w]){re.escape(_norm(found).strip())}(?![\w])", corpus):
+            return found
+        replaced.append(found)
+        unit = re.search(rf"(\s*)({_UNITS})$", found, re.IGNORECASE)
+        return "[how many]" + (unit.group(1) + unit.group(2) if unit else "")
+
+    out = _NUMBER.sub(swap, caption)
+    return out, replaced
+
+
+def _own_captions(session: Session, creator: Creator) -> list[str]:
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    return [c for c in session.scalars(select(Post.caption).where(Post.ig_account_id.in_(acct_ids))) if c]
 
 
 def _caption_examples(session: Session, creator: Creator) -> tuple[list[str], int]:
@@ -150,7 +210,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         # A new test needs new words: an opening she has already posted is not a variation.
         if line and _plain(line) not in taken and _plain(line) not in {_plain(o) for o in openings}:
             openings.append(line)
-    caption = (found.get("caption") or "").strip()
+    caption, _ = guard_numbers((found.get("caption") or "").strip(), _own_captions(session, creator))
     if len(openings) < 2 or not caption:
         return None
     openings = openings[:VERSIONS]
@@ -204,9 +264,23 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
 
 def public(today: dict | None) -> dict | None:
     """What the app shows: the stored pick without its history."""
-    if not today:
+    if not today or not today.get("headline"):
         return None
     return {k: v for k, v in today.items() if k != "history"}
+
+
+def claim_refresh(creator: Creator, now: datetime | None = None) -> bool:
+    """True once a day per creator while today's pick is missing: the caller should queue one.
+
+    Marks the attempt, so a creator without enough watched reels costs one model call a day at
+    most, however often they open Home."""
+    now = now or datetime.now(UTC)
+    day = now.date().isoformat()
+    today = creator.today or {}
+    if not is_stale(today, now) or today.get("tried_day") == day:
+        return False
+    creator.today = {**today, "tried_day": day}
+    return True
 
 
 def is_stale(today: dict | None, now: datetime | None = None) -> bool:

@@ -503,12 +503,13 @@ def redo_next(creator: Creator = Depends(current_creator)):
 
 
 @router.get("/me/today")
-def my_today(creator: Creator = Depends(current_creator)):
+def my_today(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     """The one thing to make today: clip, words, overlay, caption and how many versions, with why.
 
     Refreshed each morning. If the stored one is from an earlier day, a fresh one is queued and the
     old one is shown until it lands."""
-    if today.is_stale(creator.today):
+    if today.claim_refresh(creator):
+        session.commit()
         jobs.defer("today_pick", creator_id=str(creator.id))
     return {"today": today.public(creator.today)}
 

@@ -590,7 +590,8 @@ class GeminiModelClient:
         footage = [
             f"{i}: shows {c.get('shows') or 'unknown'}; about {c.get('about') or 'unknown'}; format "
             f"{c.get('format') or 'unknown'}; sound {c.get('sound') or 'unknown'}; "
-            f"{c.get('times_usual')}x their usual views; it opened with {c.get('first_line')!r}"
+            f"{c.get('times_usual')}x their usual views; posted {c.get('times_posted') or 1} time(s) already; "
+            f"it opened with {c.get('first_line')!r}"
             for i, c in enumerate(clips)
         ]
         lines = [
@@ -612,7 +613,8 @@ class GeminiModelClient:
             f"{n} trial reels that differ only in the opening words, to learn which opening works.\n"
             "Choose the clip and the evidence, and write the words.\n"
             "clip: the number of the one clip below to reuse. Prefer footage that travelled and that suits "
-            "words laid over it (a clip of something happening, not someone talking).\n"
+            "words laid over it (a clip of something happening, not someone talking). Instagram recommends "
+            "footage less each time it is reposted, so prefer a clip posted once over one already reused.\n"
             "based_on: the numbers of one to three pieces of evidence the recommendation rests on, most "
             "important first. Use a comments item when one fits.\n"
             "headline: one plain instruction under fourteen words saying what to make, e.g. 'Put a new opening "

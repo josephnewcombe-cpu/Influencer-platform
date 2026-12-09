@@ -256,14 +256,22 @@ def _connected_creators() -> set[str]:
 @app.periodic(cron="0 5 * * *")
 @app.task(queue="analyse", queueing_lock="daily_today")
 def daily_today(timestamp: int) -> int:
-    """Every morning: a fresh "try this today" for every connected creator."""
-    ids = _connected_creators()
-    for creator_id in ids:
+    """Every morning: a fresh "try this today" for every connected creator who has none for today."""
+    from app.models import Creator
+    from app.services import today
+
+    due = []
+    with unit_of_work() as s:
+        for creator_id in _connected_creators():
+            creator = s.get(Creator, uuid.UUID(creator_id))
+            if creator and today.claim_refresh(creator):
+                due.append(creator_id)
+    for creator_id in due:
         today_pick.defer(creator_id=creator_id)
-    return len(ids)
+    return len(due)
 
 
-@app.task(queue="analyse", queueing_lock="today_pick")
+@app.task(queue="analyse")
 def today_pick(creator_id: str) -> int:
     """Choose the one clip, words, overlay and caption to try today."""
     from app.models import Creator
@@ -292,7 +300,9 @@ def next_reels(creator_id: str) -> int:
             except Exception:
                 log.exception("could not work out what is working for %s", creator_id)
         out = nextup.suggest(s, creator, model) if creator else None
-        first = creator is not None and creator.today is None
+        from app.services import today
+
+        first = creator is not None and today.public(creator.today) is None
     if first:
         today_pick.defer(creator_id=creator_id)  # the first one, as soon as there is evidence for it
     return len(out["ideas"]) if out else 0

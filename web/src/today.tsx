@@ -19,6 +19,7 @@ export type TodayClip = {
   thumbnail_url: string | null
   published_at: string
   seconds: number | null
+  times_posted?: number
 }
 export type Style = 'classic' | 'label' | 'shade'
 export type Today = {
@@ -163,7 +164,10 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: () => Promise
               </>
             )}
           </p>
-          <p className="today-clip-stats">Posted {shortDate(clip.published_at)}</p>
+          <p className="today-clip-stats">
+            Posted {shortDate(clip.published_at)}
+            {(clip.times_posted ?? 1) > 1 && ` · you’ve used this footage ${clip.times_posted} times`}
+          </p>
           {clip.permalink && (
             <a className="today-watch" href={clip.permalink} target="_blank" rel="noreferrer">
               Watch it on Instagram
@@ -371,6 +375,11 @@ export function TodayPage() {
                 <strong>{clip.views.toLocaleString()}</strong> views · <strong>{clip.times_usual}x</strong> your usual
               </p>
               <p className="today-clip-stats">It opened with “{clip.first_line}”</p>
+              {(clip.times_posted ?? 1) > 1 && (
+                <p className="today-clip-stats">
+                  You’ve posted this footage {clip.times_posted} times. Instagram shows reused footage less, so we won’t suggest it again after this.
+                </p>
+              )}
               {clip.permalink && (
                 <a className="today-watch" href={clip.permalink} target="_blank" rel="noreferrer">
                   Watch it on Instagram
@@ -397,7 +406,7 @@ export function TodayPage() {
               </div>
             </>
           )}
-          <p className="card-sub">We only suggest reels we’ve been able to watch. Reels with licensed music can’t be downloaded, so they don’t appear here.</p>
+          <p className="card-sub">We only suggest reels we’ve been able to watch, and footage you’ve already posted three times or more is left out, because Instagram shows reused footage less. Reels with licensed music can’t be downloaded, so they don’t appear here.</p>
         </section>
       )}
 

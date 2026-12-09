@@ -19,6 +19,7 @@ import asyncio
 import logging
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI
 from procrastinate import exceptions
@@ -40,6 +41,46 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Creator testing platform worker", lifespan=lifespan)
 
 
+# Once-a-day and once-a-week jobs: queued on the first tick at or after their time (UTC), and
+# recorded in periodic_run so they run once per period. Matching one exact minute would skip a day
+# whenever that minute's tick goes missing, which Cloud Scheduler does now and then.
+DAILY = [(daily_today, 5 * 60)]  # minutes after midnight UTC
+WEEKLY = [(weekly_ideas, 5 * 60 + 30)]  # Mondays
+
+CLAIM = """
+INSERT INTO periodic_run (name, period) VALUES (%(name)s, %(period)s)
+ON CONFLICT DO NOTHING RETURNING name
+"""
+RELEASE = "DELETE FROM periodic_run WHERE name = %(name)s AND period = %(period)s"
+
+
+def due_once(now: float) -> list[tuple[object, str]]:
+    """The daily and weekly jobs whose time has come, each with the period it is for."""
+    at = datetime.fromtimestamp(now, UTC)
+    minute = at.hour * 60 + at.minute
+    out = [(task, at.date().isoformat()) for task, start in DAILY if minute >= start]
+    year, week, weekday = at.isocalendar()
+    for task, start in WEEKLY:
+        if weekday > 1 or minute >= start:
+            out.append((task, f"{year}-W{week:02d}"))
+    return out
+
+
+async def _queue_once(task, period: str, now: float) -> bool:
+    claimed = await worker.connector.execute_query_all_async(CLAIM, name=task.name, period=period)
+    if not claimed:
+        return False  # already queued for this period
+    try:
+        await task.defer_async(timestamp=int(now))
+    except exceptions.AlreadyEnqueued:
+        pass  # one is waiting already: that one counts for this period
+    except Exception:
+        # Not queued after all: give the next tick the chance.
+        await worker.connector.execute_query_async(RELEASE, name=task.name, period=period)
+        raise
+    return True
+
+
 async def queue_periodic(now: float) -> list[str]:
     """What Procrastinate's own clock would queue if a worker were always running."""
     queued = []
@@ -48,19 +89,18 @@ async def queue_periodic(now: float) -> list[str]:
         due.append(collect_due)
     if int(now // 60) % 360 == 15:
         due.append(refresh_accounts)
-    # Daily and weekly jobs, at the times their cron lines give (UTC).
-    minute_of_day = int(now // 60) % 1440
-    if minute_of_day == 5 * 60:
-        due.append(daily_today)
-    # 1970-01-01 was a Thursday, so Monday is day 4 of each week counted from it.
-    if minute_of_day == 5 * 60 + 30 and int(now // 86400) % 7 == 4:
-        due.append(weekly_ideas)
     for task in due:
         try:
             await task.defer_async(timestamp=int(now))
             queued.append(task.name)
         except exceptions.AlreadyEnqueued:
             pass  # the last one has not run yet; one in the queue is enough
+    for task, period in due_once(now):
+        try:
+            if await _queue_once(task, period, now):
+                queued.append(task.name)
+        except Exception:
+            log.exception("could not queue %s for %s", task.name, period)
     return queued
 
 
