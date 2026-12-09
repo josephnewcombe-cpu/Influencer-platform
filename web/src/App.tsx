@@ -873,7 +873,8 @@ type Working = {
 }
 
 // Which subjects and caption habits go with better results, from this creator's own reels.
-function WorkingCard({ w }: { w: Working }) {
+function WorkingCard({ w, full = false }: { w: Working; full?: boolean }) {
+  const subjects = full ? w.subjects : w.subjects.slice(0, 3)
   return (
     <section className="jcard" aria-label="What’s working for you">
       <span className="card-label">What’s working for you</span>
@@ -884,7 +885,7 @@ function WorkingCard({ w }: { w: Working }) {
             {w.subjects[0].outcome === 'works' ? `Your reels about ${w.subjects[0].label.toLowerCase()} travel furthest.` : 'How your subjects compare.'}
           </p>
           <div className="finding-list">
-            {w.subjects.map((s) => (
+            {subjects.map((s) => (
               <div key={s.label} className="finding-item">
                 <p className="finding-text">{s.label}</p>
                 <span className="finding-meta">
@@ -914,7 +915,7 @@ function WorkingCard({ w }: { w: Working }) {
           </div>
         </>
       )}
-      {w.captions.length > 0 && (
+      {full && w.captions.length > 0 && (
         <>
           <span className="card-label" style={{ marginTop: 16 }}>
             In your captions
@@ -931,7 +932,7 @@ function WorkingCard({ w }: { w: Working }) {
           </div>
         </>
       )}
-      {w.voice && (
+      {full && w.voice && (
         <>
           <span className="card-label" style={{ marginTop: 16 }}>
             Your voice
@@ -956,6 +957,12 @@ function WorkingCard({ w }: { w: Working }) {
         </>
       )}
       <p className="card-sub">These are patterns in what you’ve already posted, not tested results. A test is how you confirm one.</p>
+      {!full && (
+        <Link to="/insights" className="btn-pill-dark">
+          <span>See all insights and evidence</span>
+          {ARROW}
+        </Link>
+      )}
     </section>
   )
 }
@@ -1449,6 +1456,102 @@ const REEL_FILTERS = [
 ] as const
 const BEST_AT = 1.25 // times the creator's usual
 
+// Everything the app has worked out, in one place, each with what it rests on.
+function InsightsPage({ me }: { me: Me }) {
+  const audit = useLoad(() => api<Audit>('/me/audit'))
+  const creative = useLoad(() => api<Creative>('/me/creative'))
+  const trials = useLoad(() => api<Trials>('/me/trials'))
+  const next = useLoad(() => api<NextReels>('/me/next'))
+  const working = useLoad(() => api<Working>('/me/working'))
+  const themes = useLoad(() => api<Theme[]>('/me/themes'))
+  const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
+  const ready = audit.data?.status === 'ready' ? audit.data : null
+  const metric = ready ? metricWord(ready.lead_metric) : 'shares'
+  const findings = [
+    ...(playbook.data ?? []).map((p) => ({ key: p.id, text: p.finding, meta: p.outcome === 'works' ? 'Confirmed by your tests' : p.outcome === 'spent' ? 'Worked, now worn out' : 'Tested, made no difference' })),
+    ...(ready?.patterns ?? []).map((p) => ({ key: p.tag + p.value, text: p.finding.replace(/ \(\d+ reels\)\.$/, ''), meta: `(${p.reels} reels) · a hint from past posts, not yet tested` })),
+  ]
+  const nothing = working.data && trials.data && audit.data && !ready && !(working.data.subjects.length + working.data.captions.length) && !(trials.data.trials > 0)
+  return (
+    <Flow
+      title="Your insights"
+      sub={ready ? `From ${ready.reels_read} reels${ready.reels_watched > 0 ? `, ${ready.reels_watched} of them watched` : ''}. Each finding shows what it rests on.` : 'What we’ve worked out so far, and what it rests on.'}
+      corner={me.instagram && <span className="top-handle">@{me.instagram.username}</span>}
+    >
+      {nothing && <p className="screen-sub">Nothing to show yet. This fills in once we’ve been through your reels.</p>}
+      {working.data && (working.data.subjects.length + working.data.captions.length > 0 || working.data.voice) && <WorkingCard w={working.data} full />}
+      {(next.data?.learned.length ?? 0) > 0 && (
+        <section className="jcard" aria-label="Same clip, different words">
+          <span className="card-label">Same clip, different words</span>
+          <LearnTag />
+          {next.data!.learned.map((l) => (
+            <p key={l} className="finding-text">
+              {l}
+            </p>
+          ))}
+          <p className="card-sub">When the footage is the same, the opening line is the only thing that changed.</p>
+        </section>
+      )}
+      {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
+      {ready && (findings.length > 0 || ready.stand_outs.length > 0) && (
+        <section className="jcard" aria-label="Patterns across your reels">
+          <span className="card-label">Patterns across your reels</span>
+          <LearnTag />
+          <div className="finding-list">
+            {findings.map((f) => (
+              <div key={f.key} className="finding-item">
+                <p className="finding-text">{f.text}</p>
+                <span className="finding-meta">{f.meta}</span>
+              </div>
+            ))}
+            {ready.stand_outs.slice(0, 3).map((s) => (
+              <div key={s.post_id} className="finding-item">
+                <p className="finding-text">A stand-out: {s.caption?.slice(0, 70) || 'one of your reels'}</p>
+                <span className="finding-meta">
+                  {(s.value * 1000).toFixed(1)} {metric} per 1,000 reached, against your usual {(ready.typical * 1000).toFixed(1)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {creative.data && <CreativeCard c={creative.data} />}
+      {(themes.data?.length ?? 0) > 0 && (
+        <section className="jcard" aria-label="What your comments say">
+          <span className="card-label">What your comments say</span>
+          <LearnTag />
+          <div className="finding-list">
+            {themes.data!.map((t) => (
+              <div key={t.id} className="finding-item">
+                <p className="finding-text">
+                  {THEME_KIND[t.kind] ?? t.kind}: {t.label}
+                </p>
+                <span className="finding-meta">
+                  {t.comment_count} comments{t.reels > 1 ? ` on ${t.reels} reels` : ''}
+                </span>
+                {t.examples.length > 0 && (
+                  <details className="evidence">
+                    <summary>See what they wrote</summary>
+                    {t.examples.map((c) => (
+                      <p key={c} className="evidence-quote">
+                        “{c}”
+                      </p>
+                    ))}
+                  </details>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      <Link to="/reels" className="btn-pill-dark">
+        <span>See all your reels</span>
+        {ARROW}
+      </Link>
+    </Flow>
+  )
+}
+
 function ReelsPage({ me }: { me: Me }) {
   const nav = useNavigate()
   const { data, error } = useLoad(() => api<{ lead_metric: string; usual: number | null; reels: Reel[] }>('/me/content'))
@@ -1678,7 +1781,6 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const week = useLoad(() => api<Week>('/me/week'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
   const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
-  const playbook = useLoad(() => api<PlaybookItem[]>('/me/playbook'))
   const themes = useLoad(() => api<Theme[]>('/me/themes'))
   const growth = useLoad(() => api<Growth>('/me/growth'))
   const remix = useLoad(() => api<RemixPick[]>('/me/remix'))
@@ -1694,12 +1796,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   }, [audit])
 
   const metric = audit.data?.status === 'ready' ? metricWord(audit.data.lead_metric) : 'shares'
-  const typical = audit.data?.status === 'ready' ? audit.data.typical : 0
   const live = audiences.data?.filter((h) => h.status !== 'dropped') ?? []
-  const findings = [
-    ...(playbook.data ?? []).map((p) => ({ key: p.id, text: p.finding, meta: p.outcome === 'works' ? 'Confirmed by your tests' : p.outcome === 'spent' ? 'Worked, now worn out' : 'Tested, made no difference' })),
-    ...(audit.data?.status === 'ready' ? audit.data.patterns : []).map((p) => ({ key: p.tag + p.value, text: p.finding.replace(/ \(\d+ reels\)\.$/, ''), meta: `(${p.reels} reels) · a hint from past posts, not yet tested` })),
-  ]
   const ideaTag = (c: Idea) =>
     c.stage === 'finished' ? (
       <span className="tag tag-learn">Learn</span>
@@ -1811,6 +1908,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
 
       {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first metric={metric} />}
 
+      {audit.data?.status !== 'ready' && (
       <section className="jcard" aria-label="What works for you">
         <span className="card-label">What works for you</span>
         <LearnTag />
@@ -1830,44 +1928,15 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
             />
           </>
         )}
-        {audit.data?.status === 'ready' && (
-          <>
-            <div className="finding-list">
-              {findings.map((f) => (
-                <div key={f.key} className="finding-item">
-                  <p className="finding-text">{f.text}</p>
-                  <span className="finding-meta">{f.meta}</span>
-                </div>
-              ))}
-              {audit.data.stand_outs.slice(0, findings.length ? 1 : 3).map((s) => (
-                <div key={s.post_id} className="finding-item">
-                  <p className="finding-text">A stand-out: {s.caption?.slice(0, 70) || 'one of your reels'}</p>
-                  <span className="finding-meta">
-                    {(s.value * 1000).toFixed(1)} {metric} per 1,000 reached, against your usual {(typical * 1000).toFixed(1)}
-                  </span>
-                </div>
-              ))}
-              {findings.length === 0 && audit.data.stand_outs.length === 0 && (
-                <div className="finding-item">
-                  <p className="finding-text">Nothing stands clearly above your usual results yet</p>
-                  <span className="finding-meta">
-                    Your usual is {(typical * 1000).toFixed(1)} {metric} per 1,000 reached
-                  </span>
-                </div>
-              )}
-            </div>
-            <p className="card-sub">
-              From {audit.data.reels_read} reels{audit.data.reels_watched > 0 ? `, ${audit.data.reels_watched} of them watched` : ''}.
-            </p>
-            <Link to="/reels" className="btn-pill-dark">
-              <span>See all your reels</span>
-              {ARROW}
-            </Link>
-          </>
-        )}
       </section>
+      )}
+      {audit.data?.status === 'ready' && !(working.data && working.data.subjects.length + working.data.captions.length > 0) && (
+        <Link to="/insights" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
+          <span>See all insights and evidence</span>
+          {ARROW}
+        </Link>
+      )}
 
-      {creative.data && <CreativeCard c={creative.data} />}
 
       {lead && (
         <section className="jcard" aria-label="What your comments say">
@@ -3820,6 +3889,7 @@ function Root() {
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
         <Route path="/reels" element={<ReelsPage me={me} />} />
+        <Route path="/insights" element={<InsightsPage me={me} />} />
         <Route path="/ideas" element={<IdeasPage me={me} />} />
         <Route path="/numbers" element={<NumbersPage me={me} />} />
         <Route path="/schedule" element={<SchedulePage />} />
