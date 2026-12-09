@@ -1,0 +1,214 @@
+"""Try this today: one concrete thing to make, refreshed every morning.
+
+The rest of the app explains the past. This is the single next action at the top of Home: which
+clip to use, the words to put on it, how to draw them, the caption, and how many versions to run
+as trial reels. It is built from the same evidence as the next-reel ideas (app.services.nextup),
+so every recommendation can be traced back to reels, trials and comments.
+
+The clip is always one of the creator's own reels that the model actually watched. Reels with
+licensed music cannot be downloaded from Instagram, so they are never described from the video
+and never offered as footage: we only recommend what we can see and reuse.
+
+The model chooses which clip and which evidence, and writes the words. Every number shown is ours.
+A caption may not invent personal details; it leaves [gaps] for the creator to fill.
+
+Replaced once a day (or on request) and stored on the creator.
+"""
+
+from __future__ import annotations
+
+import statistics
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.integrations.model_client import ModelClient, logged_call
+from app.models import Creator, IgAccount, Post, TagSet
+
+VERSIONS = 5  # openings, so trial reels, per recommendation
+MAX_CLIPS = 8  # footage offered to the model to choose from
+MAX_EVIDENCE = 12
+REMEMBER = 6  # recent picks to steer away from, so each day brings something new
+STYLES = ("classic", "label", "shade")
+STYLE_NAMES = {
+    "classic": "Bold white words with a dark outline",
+    "label": "Dark words on a white label",
+    "shade": "White words on a see-through dark panel",
+}
+
+
+def _plain(text: str | None) -> str:
+    return " ".join("".join(c.lower() if c.isalnum() else " " for c in text or "").split())
+
+
+def clips(session: Session, creator: Creator) -> list[dict]:
+    """The creator's own reels we watched and could reuse as footage, best first.
+
+    Ranked by views against the creator's usual reel. Talking-to-camera reels go last: new words
+    over someone speaking fight with what they say."""
+    from app.services.nextup import _reels
+
+    reels = _reels(session, creator)
+    if not reels:
+        return []
+    usual = statistics.median(r["views"] for r in reels) or 1
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    watched = set(
+        session.scalars(
+            select(TagSet.post_id).where(
+                TagSet.source == "video",
+                TagSet.post_id.in_(select(Post.id).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))),
+            )
+        )
+    )
+    # The same footage posted more than once counts once, under its best result.
+    best: dict[object, dict] = {}
+    for r in reels:
+        post = r["post"]
+        if post.id not in watched or post.variant_id is not None:
+            continue
+        key = round(post.duration_s, 1) if post.duration_s else post.id
+        if key not in best or r["views"] > best[key]["views"]:
+            best[key] = r
+    out = []
+    for r in best.values():
+        post, tags = r["post"], r["tags"]
+        out.append(
+            {
+                "post_id": str(post.id),
+                "shows": (tags.get("opening_visual") or tags.get("summary") or "").strip()[:160],
+                "about": (tags.get("summary") or "").strip()[:200],
+                "format": tags.get("format"),
+                "sound": tags.get("sound"),
+                "views": r["views"],
+                "shares": r["shares"],
+                "saves": r["saves"],
+                "times_usual": round(r["views"] / usual, 1),
+                "first_line": r["hook"][:90],
+                "permalink": post.permalink,
+                "thumbnail_url": post.thumbnail_url,
+                "published_at": post.published_at.isoformat(),
+                "seconds": round(post.duration_s) if post.duration_s else None,
+            }
+        )
+    out.sort(key=lambda c: (c["format"] == "talking_to_camera", -c["times_usual"]))
+    return out[:MAX_CLIPS]
+
+
+def _caption_examples(session: Session, creator: Creator) -> tuple[list[str], int]:
+    from app.services.plans import _examples
+
+    return _examples(session, creator)
+
+
+def pick(session: Session, creator: Creator, model: ModelClient, now: datetime | None = None) -> dict | None:
+    """Choose today's one thing to make, and store it on the creator."""
+    from app.services.nextup import gather
+
+    now = now or datetime.now(UTC)
+    footage = clips(session, creator)
+    evidence, weak, used = gather(session, creator)
+    if not footage or not evidence:
+        return None
+    evidence = evidence[:MAX_EVIDENCE]
+    before = (creator.today or {}).get("history") or []
+    recent_clips = [h.get("post_id") for h in before[-REMEMBER:]]
+    recent_lines = [h.get("first_line") for h in before[-REMEMBER:] if h.get("first_line")]
+    # Prefer footage not suggested lately, but never run out of footage to offer.
+    fresh = [c for c in footage if c["post_id"] not in recent_clips] or footage
+    examples, usual_length = _caption_examples(session, creator)
+    about = creator.onboarding or {}
+    found, _ = logged_call(
+        session,
+        model,
+        "today",
+        {"creator_id": str(creator.id), "clips": len(fresh), "evidence": len(evidence)},
+        "today_pick",
+        creator_id=creator.id,
+        clips=[{k: c[k] for k in ("shows", "about", "format", "sound", "times_usual", "first_line")} for c in fresh],
+        evidence=[{"kind": e["kind"], "line": e["line"], "detail": e["detail"]} for e in evidence],
+        avoid=weak + recent_lines,
+        voice=(creator.working or {}).get("voice") or {},
+        examples=examples,
+        usual_length=usual_length,
+        viewer=about.get("viewer") or "",
+        goal=creator.goal.value,
+        style=about.get("text_style") or "",
+        n=VERSIONS,
+    )
+    found = found or {}
+    idx = found.get("clip")
+    if not isinstance(idx, int) or not 0 <= idx < len(fresh):
+        idx = 0
+    clip = fresh[idx]
+
+    taken = {_plain(h) for h in used}
+    openings: list[str] = []
+    for line in found.get("openings") or []:
+        line = " ".join(str(line).split()).strip('"“”')[:90]
+        # A new test needs new words: an opening she has already posted is not a variation.
+        if line and _plain(line) not in taken and _plain(line) not in {_plain(o) for o in openings}:
+            openings.append(line)
+    caption = (found.get("caption") or "").strip()
+    if len(openings) < 2 or not caption:
+        return None
+    openings = openings[:VERSIONS]
+
+    based = [i for i in found.get("based_on") or [] if isinstance(i, int) and 0 <= i < len(evidence)]
+    based = list(dict.fromkeys(based))[:3] or [0]
+    style = found.get("style") if found.get("style") in STYLES else (about.get("text_style") or "classic")
+    if style not in STYLES:
+        style = "classic"
+
+    # The reasons, in our words and with our numbers: the clip itself first, then the evidence.
+    reasons = [
+        {
+            "kind": "clip",
+            "line": (
+                f"This clip got {clip['views']:,} views, about {clip['times_usual']:g}x your usual reel."
+                if clip["times_usual"] >= 1.2
+                else f"We’ve watched this clip and it suits words on screen. It got {clip['views']:,} views."
+            ),
+            "reels": [],
+            "comments": [],
+        }
+    ]
+    for i in based:
+        e = evidence[i]
+        reasons.append({"kind": e["kind"], "line": e["line"], "reels": e["reels"], "comments": e["comments"]})
+
+    out = {
+        "headline": (found.get("headline") or "").strip()[:140] or f"New words on your best clip, {len(openings)} ways",
+        "why": (found.get("why") or "").strip()[:600],
+        "clip": clip,
+        "openings": openings,
+        "style": style,
+        "style_name": STYLE_NAMES[style],
+        "style_why": (found.get("style_why") or "").strip()[:240],
+        "caption": caption,
+        "versions": len(openings),
+        "reasons": reasons,
+        "other_clips": [c for c in footage if c["post_id"] != clip["post_id"]][:5],
+        "made_at": now.isoformat(),
+        "day": now.date().isoformat(),
+        "started_test_id": None,
+        "history": (before + [{"post_id": clip["post_id"], "first_line": openings[0], "day": now.date().isoformat()}])[
+            -20:
+        ],
+    }
+    creator.today = out
+    session.flush()
+    return out
+
+
+def public(today: dict | None) -> dict | None:
+    """What the app shows: the stored pick without its history."""
+    if not today:
+        return None
+    return {k: v for k, v in today.items() if k != "history"}
+
+
+def is_stale(today: dict | None, now: datetime | None = None) -> bool:
+    now = now or datetime.now(UTC)
+    return not today or today.get("day") != now.date().isoformat()

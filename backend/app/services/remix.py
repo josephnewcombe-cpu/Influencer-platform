@@ -83,8 +83,21 @@ def candidates(session: Session, creator: Creator, k: int = 3) -> list[dict]:
 
 
 def start(
-    session: Session, creator: Creator, post: Post, ig, token: str, storage, model: ModelClient
+    session: Session,
+    creator: Creator,
+    post: Post,
+    ig,
+    token: str,
+    storage,
+    model: ModelClient,
+    *,
+    hooks: list[str] | None = None,
+    caption: str | None = None,
+    style: str | None = None,
+    idea: str | None = None,
 ) -> tuple[Test, list[Variant]]:
+    """Copy the reel's video into a light-format test. With hooks given (the "try this today" flow)
+    the creator's own openings, caption and text style are used instead of writing new ones."""
     acct = session.get(IgAccount, post.ig_account_id)
     links = {m.ig_media_id: m.media_url for m in ig.list_reels(token, acct.ig_user_id)}
     link = links.get(post.ig_media_id)
@@ -101,29 +114,35 @@ def start(
             )
         )
     ]
-    hooks, call = logged_call(
-        session,
-        model,
-        "remix_hooks",
-        {"post_id": str(post.id)},
-        "remix_hooks",
-        creator_id=creator.id,
-        summary=label,
-        caption=post.caption or "",
-        original_hook=tags.get("hook_text") or "",
-        goal=creator.goal.value,
-        hypotheses=hyps,
-        notes=playbook.for_brief(session, creator.id) + themes.for_brief(session, creator.id),
-        n=N_HOOKS,
-    )
+    call = None
+    if hooks is None:
+        hooks, call = logged_call(
+            session,
+            model,
+            "remix_hooks",
+            {"post_id": str(post.id)},
+            "remix_hooks",
+            creator_id=creator.id,
+            summary=label,
+            caption=post.caption or "",
+            original_hook=tags.get("hook_text") or "",
+            goal=creator.goal.value,
+            hypotheses=hyps,
+            notes=playbook.for_brief(session, creator.id) + themes.for_brief(session, creator.id),
+            n=N_HOOKS,
+        )
     if len(hooks) < 2:
         raise RemixError("We couldn't write new openings for that reel. Try a different one.")
 
-    concept = Concept(creator_id=creator.id, idea=f"New openings for: {label}")
+    concept = Concept(creator_id=creator.id, idea=idea or f"New openings for: {label}")
     session.add(concept)
     session.flush()
     brief = Brief(
-        concept_id=concept.id, format=BriefFormat.LIGHT, mode=Mode.EXPLORE, hooks=hooks, model_call_id=call.id
+        concept_id=concept.id,
+        format=BriefFormat.LIGHT,
+        mode=Mode.EXPLORE,
+        hooks=hooks,
+        model_call_id=call.id if call else None,
     )
     session.add(brief)
     session.flush()
@@ -170,5 +189,5 @@ def start(
     session.flush()
     session.refresh(brief)
     test = builder.start_test(session, brief)
-    variants = builder.build_variants(session, test, model)
+    variants = builder.build_variants(session, test, model, n=len(hooks), caption=caption, text_style=style)
     return test, variants

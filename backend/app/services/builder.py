@@ -132,9 +132,18 @@ def start_test(session: Session, brief: Brief) -> Test:
 
 
 def build_variants(
-    session: Session, test: Test, model: ModelClient, n: int | None = None, seed: int | None = None
+    session: Session,
+    test: Test,
+    model: ModelClient,
+    n: int | None = None,
+    seed: int | None = None,
+    caption: str | None = None,
+    text_style: str | None = None,
 ) -> list[Variant]:
-    """Pick balanced combinations, draft copy, and store a recipe per variant (rendering is a separate job)."""
+    """Pick balanced combinations, draft copy, and store a recipe per variant (rendering is a separate job).
+
+    With a caption given, every variant carries it and no copy is drafted, so the opening words
+    are the only thing that differs. A text style given here is used and remembered."""
     brief = session.get(Brief, test.brief_id)
     concept = session.get(Concept, test.concept_id)
     clips = _ready_clips(session, brief)
@@ -164,7 +173,7 @@ def build_variants(
     # Fewer variants each get more reach, which small accounts need; the light format starts at six.
     default = LIGHT_DEFAULT_VARIANTS if brief.format == BriefFormat.LIGHT else MAX_VARIANTS
     target = n or min(default, grid)
-    if target < MIN_VARIANTS and grid >= MIN_VARIANTS:
+    if not n and target < MIN_VARIANTS and grid >= MIN_VARIANTS:
         target = MIN_VARIANTS
     target = min(target, grid)
     combos = pick_combinations(factors, target, seed=seed)
@@ -181,19 +190,24 @@ def build_variants(
         if p.caption
     ]
     creator = session.get(Creator, concept.creator_id)
+    if text_style in TEXT_STYLE_NAMES:
+        creator.onboarding = {**(creator.onboarding or {}), "text_style": text_style}  # remembered for next time
     style = (creator.onboarding or {}).get("text_style", "classic")
-    copy, _ = logged_call(
-        session,
-        model,
-        "copy",
-        {"test_id": str(test.id)},
-        "draft_copy",
-        test_id=test.id,
-        creator_id=concept.creator_id,
-        concept=concept.idea,
-        past_captions=past,
-        n=len(combos),
-    )
+    if caption:
+        copy = [{"hook_text": "", "caption": caption} for _ in combos]
+    else:
+        copy, _ = logged_call(
+            session,
+            model,
+            "copy",
+            {"test_id": str(test.id)},
+            "draft_copy",
+            test_id=test.id,
+            creator_id=concept.creator_id,
+            concept=concept.idea,
+            past_captions=past,
+            n=len(combos),
+        )
 
     variants = []
     cutaways = [c.id for c in clips.get(SlotKind.CUTAWAY, [])]

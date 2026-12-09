@@ -24,7 +24,7 @@ from fastapi import FastAPI
 from procrastinate import exceptions
 
 from app.worker.app import app as worker
-from app.worker.app import collect_due, publish_due, refresh_accounts
+from app.worker.app import collect_due, daily_today, publish_due, refresh_accounts, weekly_ideas
 
 logging.basicConfig(level=logging.INFO)  # so each job's start, end and result reach the service logs
 log = logging.getLogger(__name__)
@@ -48,6 +48,13 @@ async def queue_periodic(now: float) -> list[str]:
         due.append(collect_due)
     if int(now // 60) % 360 == 15:
         due.append(refresh_accounts)
+    # Daily and weekly jobs, at the times their cron lines give (UTC).
+    minute_of_day = int(now // 60) % 1440
+    if minute_of_day == 5 * 60:
+        due.append(daily_today)
+    # 1970-01-01 was a Thursday, so Monday is day 4 of each week counted from it.
+    if minute_of_day == 5 * 60 + 30 and int(now // 86400) % 7 == 4:
+        due.append(weekly_ideas)
     for task in due:
         try:
             await task.defer_async(timestamp=int(now))

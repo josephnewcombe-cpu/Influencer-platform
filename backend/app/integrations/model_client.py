@@ -33,6 +33,7 @@ PROMPT_VERSIONS = {
     "group_topics": "topics-v1",
     "voice_profile": "voice-v1",
     "content_plan": "plan-v2",
+    "today": "today-v1",
 }
 
 
@@ -96,6 +97,9 @@ class ModelClient(Protocol):
         already: list[str] = (),
     ) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
+    def today_pick(
+        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n
+    ) -> ModelResult: ...
 
 
 def input_fingerprint(purpose: str, *parts) -> str:
@@ -338,6 +342,22 @@ class FakeModelClient:
                 }
                 for i, e in enumerate(evidence[:n])
             ]
+        )
+
+    def today_pick(self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n):
+        about = (clips[0].get("about") or "this clip")[:40]
+        starts = ["Nobody tells you", "The moment I knew", "If this is you", "What I wish I knew about", "Be honest:"]
+        return self._r(
+            {
+                "clip": 0,
+                "based_on": [0, len(evidence) - 1],
+                "headline": f"Put new words on your {about.lower()} clip and test {n} openings",
+                "why": "This clip already travelled, and your comments ask about the same thing.",
+                "openings": [f"{starts[i % len(starts)]} {about.lower()}" for i in range(n)],
+                "style": style or "shade",
+                "style_why": "The clip is busy, so a dark panel keeps the words readable.",
+                "caption": f"{about}. [what happened next] Tell me if this is you.",
+            }
         )
 
     def word_verdict(self, *, evidence):

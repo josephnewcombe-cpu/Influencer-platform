@@ -586,6 +586,80 @@ class GeminiModelClient:
                 hooks.append(h[:80])
         return self._result(hooks[:n], usage)
 
+    def today_pick(self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n):
+        footage = [
+            f"{i}: shows {c.get('shows') or 'unknown'}; about {c.get('about') or 'unknown'}; format "
+            f"{c.get('format') or 'unknown'}; sound {c.get('sound') or 'unknown'}; "
+            f"{c.get('times_usual')}x their usual views; it opened with {c.get('first_line')!r}"
+            for i, c in enumerate(clips)
+        ]
+        lines = [
+            f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
+            for i, e in enumerate(evidence)
+        ]
+        keep = f"They used {style!r} last time; keep it unless the footage clearly needs another." if style else ""
+        style_block = "\n".join(f"- {c!r}" for c in examples) or "(none yet: keep it simple and conversational)"
+        notes = []
+        if voice.get("sounds_like"):
+            notes.append(f"How they write: {voice['sounds_like']}")
+        if voice.get("keep"):
+            notes.append("Habits to keep: " + "; ".join(voice["keep"]))
+        if voice.get("sharpen"):
+            notes.append("Apply these improvements: " + "; ".join(s["what"] for s in voice["sharpen"]))
+        prompt = (
+            "A small Instagram creator opens the app and wants ONE thing to make today, with no thinking "
+            "required. They will re-post one of their own past clips with new words on screen, as "
+            f"{n} trial reels that differ only in the opening words, to learn which opening works.\n"
+            "Choose the clip and the evidence, and write the words.\n"
+            "clip: the number of the one clip below to reuse. Prefer footage that travelled and that suits "
+            "words laid over it (a clip of something happening, not someone talking).\n"
+            "based_on: the numbers of one to three pieces of evidence the recommendation rests on, most "
+            "important first. Use a comments item when one fits.\n"
+            "headline: one plain instruction under fourteen words saying what to make, e.g. 'Put a new opening "
+            "on your bath-time clip and test five versions'. No numbers other than how many versions.\n"
+            "why: two or three plain sentences explaining why this, today, joining the clip to the evidence. "
+            "Use no numbers at all (the app shows its own).\n"
+            f"openings: {n} lines of on-screen text for the first three seconds, each under seventy characters, "
+            "each a clearly different angle (a question, a bold claim, a confession, a direct 'if this is you', "
+            "a named moment). Each must be true to what the clip shows and to the evidence. Never reuse or "
+            "lightly reword a line that appears in the evidence or the clip list.\n"
+            "style: how the words are drawn over the clip: 'classic' (bold white words with a dark outline, "
+            "best on calm or dark footage), 'label' (dark words on a white label, best on busy or bright "
+            "footage), or 'shade' (white words on a see-through dark panel, a safe middle). Judge from what the "
+            "clip shows. " + keep + "\n"
+            "style_why: one short sentence saying why that style suits this clip.\n"
+            f"caption: one caption used on every version, written the way this creator writes, roughly "
+            f"{usual_length} characters, with their line breaks and rhythm. Do not repeat any opening word for "
+            "word. It is published under their name as their own life, so every personal detail (a thing that "
+            "happened, a place, a habit, an object, what their child did, how long something lasted) must "
+            "already appear in their captions below. Where it needs a detail they have not given, leave a gap in "
+            "square brackets, like [what set them off]; two or three gaps is normal and welcome. Never make one "
+            "up. Hashtags and emoji only if their captions use them.\n"
+            "Rules: no marketing words such as 'brand', 'niche' or 'content'. Nothing about their appearance.\n"
+            f"What they want most right now: {goal}. Who they make reels for: {viewer or 'not said'}.\n"
+            + "\n".join(notes)
+            + ("\nLines to steer away from (flat, or suggested recently): " + " | ".join(avoid) if avoid else "")
+            + "\n\nClips:\n"
+            + "\n".join(footage)
+            + "\n\nEvidence:\n"
+            + "\n".join(lines)
+            + f"\n\nTheir captions, for voice:\n{style_block}"
+        )
+        schema = _obj(
+            {
+                "clip": INT,
+                "based_on": _arr(INT),
+                "headline": STR,
+                "why": STR,
+                "openings": _arr(STR),
+                "style": {"type": "STRING", "enum": ["classic", "label", "shade"]},
+                "style_why": STR,
+                "caption": STR,
+            }
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
+        return self._result(out or {}, usage)
+
     def word_verdict(self, *, evidence):
         prompt = (
             "Explain this test verdict to the creator in two or three plain sentences, as a coach would. "

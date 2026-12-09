@@ -79,6 +79,7 @@ def _proof(r: dict) -> dict:
         "trial": bool(post.is_trial),
         "published_at": post.published_at.isoformat(),
         "permalink": post.permalink,
+        "thumbnail_url": post.thumbnail_url,
     }
 
 

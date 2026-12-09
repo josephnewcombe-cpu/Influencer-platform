@@ -183,6 +183,8 @@ class Creator(Base):
     next_reels: Mapped[dict | None] = mapped_column(JSONType)
     # Which subjects and caption habits go with better results. See app.services.working.
     working: Mapped[dict | None] = mapped_column(JSONType)
+    # Today's one thing to make: clip, words, overlay, caption, versions. See app.services.today.
+    today: Mapped[dict | None] = mapped_column(JSONType)
     # When the creator confirmed they are 18 or over. The terms require it; sign-up asks once.
     adult_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
