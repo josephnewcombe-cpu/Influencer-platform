@@ -1885,7 +1885,16 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
       {t && <TodayCard key={t.made_at} t={t} onAnother={(reason) => api<{ today: Today }>('/me/today', { method: 'POST', body: reason ? { reason } : {} }).then(today.reload)} />}
-      {week.data && (underway || week.data.goal) && <WeekCard week={week.data} goalOnly={!underway} />}
+      {week.data && underway && (t ? (
+        <Link to={week.data.one_thing.to} className="next-line">
+          <span>
+            <strong>Also on the go:</strong> {week.data.one_thing.title}
+          </span>
+          {ARROW}
+        </Link>
+      ) : (
+        <WeekCard week={week.data} />
+      ))}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
         <section key={w.id} className="jcard card-win" aria-label="Good news">

@@ -476,6 +476,22 @@ def replace_opening(
     return new
 
 
+def summary(plan: dict, clip: dict) -> str:
+    """The one plain sentence that opens "why we suggest this", built only from our own numbers:
+    the kind of opening that wins for this creator, else the clip, else the subject that travels."""
+    res = plan.get("results") or []
+    if plan.get("lead_type") and len(res) >= 2 and res[1]["usual_views"] > 0:
+        more = round((res[0]["usual_views"] / res[1]["usual_views"] - 1) * 20) * 5
+        name = LABEL_PLURAL[res[0]["type"]]
+        return f"Your {name} get about {more}% more views than your other kinds of opening."
+    if clip.get("times_usual", 0) >= 1.2:
+        return f"This clip got about {clip['times_usual']:g}x your usual views, so it's worth new words."
+    for s in plan.get("subjects") or []:
+        if (s.get("lift") or 0) >= 1.2:
+            return f"Reels about {s['label']} get about {s['lift']:g}x your usual views."
+    return f"It's footage we've watched, with {VERSIONS} different openings so you learn which words work."
+
+
 def pick(session: Session, creator: Creator, model: ModelClient, now: datetime | None = None) -> dict | None:
     """Choose today's one thing to make, and store it on the creator."""
     from app.services.nextup import gather
@@ -557,6 +573,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
 
     out = {
         "headline": (found.get("headline") or "").strip()[:140] or f"New words on your best clip, {len(openings)} ways",
+        "summary": summary(plan, clip),
         "why": no_claims(found.get("why") or "")[:600],
         "clip": clip,
         "openings": openings,

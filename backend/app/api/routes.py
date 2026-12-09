@@ -511,7 +511,33 @@ def my_today(creator: Creator = Depends(current_creator), session: Session = Dep
     if today.claim_refresh(creator):
         session.commit()
         jobs.defer("today_pick", creator_id=str(creator.id))
-    return {"today": today.public(creator.today)}
+    out = today.public(creator.today)
+    if out and not out.get("summary"):  # picked before the one-line summary existed
+        out["summary"] = today.summary(today.opening_plan(session, creator), out["clip"])
+    return {"today": out}
+
+
+@router.get("/me/posts/{post_id}/video")
+def post_video(
+    post_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """A fresh link to play one of the creator's own reels in the app. Instagram's video links
+    expire, so one is fetched when asked for rather than stored."""
+    post = session.get(Post, post_id)
+    acct = session.get(IgAccount, post.ig_account_id) if post else None
+    if post is None or acct is None or acct.creator_id != creator.id:
+        raise HTTPException(404)
+    ig = get_instagram_client()
+    try:
+        token = accounts.token_for(session, acct, ig, get_cipher())
+        reels = ig.list_reels(token, acct.ig_user_id)
+        link = next((m.media_url for m in reels if m.ig_media_id == post.ig_media_id), None)
+    except InstagramError as exc:
+        raise HTTPException(502, "Instagram didn't answer. Try again in a moment.") from exc
+    session.commit()  # token_for may have refreshed the token
+    if not link or not link.startswith("http"):
+        raise HTTPException(404, "Instagram won't let us play this one here.")
+    return {"url": link}
 
 
 class TodayAgainIn(BaseModel):

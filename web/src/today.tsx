@@ -26,6 +26,7 @@ export type Reason = { kind: string; line: string; reels: ProofReel[]; comments:
 export type OpeningDetail = { line: string; type: string | null; type_name: string | null; why: string; evidence: Reason[] }
 export type Today = {
   headline: string
+  summary?: string
   why: string
   clip: TodayClip
   openings: string[]
@@ -85,6 +86,48 @@ export function ClipPreview({ clip, text, style, size = 'md' }: { clip: Pick<Tod
         </div>
       )}
     </div>
+  )
+}
+
+const PLAY = (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+    <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" />
+  </svg>
+)
+
+// The clip itself, tap to play it here with the opening drawn on top. Instagram's video links
+// expire, so a fresh one is fetched on tap; if Instagram won't give one, it opens on Instagram.
+export function PlayableClip({ clip, text, style, size = 'lg' }: { clip: TodayClip; text?: string; style?: Style; size?: 'sm' | 'md' | 'lg' }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const play = () => {
+    setBusy(true)
+    api<{ url: string }>(`/me/posts/${clip.post_id}/video`)
+      .then((r) => setUrl(r.url))
+      .catch(() => {
+        setFailed(true)
+        if (clip.permalink) window.open(clip.permalink, '_blank', 'noreferrer')
+      })
+      .finally(() => setBusy(false))
+  }
+  if (url)
+    return (
+      <div className={`clip-frame is-${size}`}>
+        <video src={url} poster={clip.thumbnail_url ?? undefined} autoPlay playsInline loop muted controls onError={() => (setUrl(null), setFailed(true))} />
+        {text && (
+          <div className="clip-words">
+            <span className={`clip-text is-${style ?? 'classic'}`}>{text}</span>
+          </div>
+        )}
+      </div>
+    )
+  return (
+    <button type="button" className="clip-play" onClick={play} disabled={busy || (failed && !clip.permalink)} aria-label="Play this clip">
+      <ClipPreview clip={clip} text={text} style={style} size={size} />
+      <span className="clip-play-btn">{busy ? '…' : PLAY}</span>
+      {failed && <span className="clip-play-note">Opens on Instagram</span>}
+    </button>
   )
 }
 
@@ -185,9 +228,11 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: (reason?: str
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [why, setWhy] = useState(false)
+  const [shown, setShown] = useState(0)
   const clip = t.clip
-  const first = t.opening_details?.[0]
+  const details = t.openings.map((line, i) => t.opening_details?.[i] ?? { line, type: null, type_name: null, why: '', evidence: [] })
   const fresh = t.day === new Date().toISOString().slice(0, 10)
+  const holes = gaps(t.caption).length
   return (
     <section className="today-card" aria-label="Try this today">
       <div className="today-top">
@@ -197,10 +242,9 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: (reason?: str
       <h2 className="today-headline">{t.headline}</h2>
 
       <div className="today-hero">
-        <ClipPreview clip={clip} text={t.openings[0]} style={t.style} size="lg" />
+        <PlayableClip clip={clip} text={t.openings[shown]} style={t.style} />
         <div className="today-hero-side">
           <span className="today-step-label">Use this clip</span>
-          <p className="today-clip-shows">{clip.shows || clip.about || 'One of your reels'}</p>
           <p className="today-clip-stats">
             <strong>{clip.views.toLocaleString()}</strong> views
             {clip.times_usual >= 1.2 && (
@@ -212,41 +256,40 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: (reason?: str
           </p>
           <p className="today-clip-stats">
             Posted {shortDate(clip.published_at)}
-            {(clip.times_posted ?? 1) > 1 && ` · you’ve used this footage ${clip.times_posted} times`}
+            {(clip.times_posted ?? 1) > 1 && ` · used ${clip.times_posted} times`}
           </p>
-          {clip.permalink && (
-            <a className="today-watch" href={clip.permalink} target="_blank" rel="noreferrer">
-              Watch it on Instagram
-            </a>
-          )}
-        </div>
-      </div>
-
-      <ol className="today-recipe">
-        <li>
-          <span className="today-step-label">Words on screen</span>
-          <span className="today-step-value">“{t.openings[0]}”</span>
-          {first?.type_name && <span className="today-step-note">{first.type_name[0].toUpperCase() + first.type_name.slice(1)}{first.why ? `. ${first.why}` : ''}</span>}
-          {t.openings.length > 1 && <span className="today-step-note">plus {t.openings.length - 1} other openings to test against it, each with its own evidence</span>}
-        </li>
-        <li>
-          <span className="today-step-label">Overlay</span>
+          <span className="today-step-label" style={{ marginTop: 8 }}>
+            Overlay
+          </span>
           <span className="today-step-value">
             <span className={`style-chip is-${t.style}`}>Aa</span> {t.style_name}
           </span>
-          {t.style_why && <span className="today-step-note">{t.style_why}</span>}
-        </li>
-        <li>
-          <span className="today-step-label">Caption</span>
-          <span className="today-step-value today-caption">{t.caption.split('\n')[0]}</span>
-          {gaps(t.caption).length > 0 && <span className="today-step-note">Has {gaps(t.caption).length === 1 ? 'one gap' : `${gaps(t.caption).length} gaps`} for you to fill in. We never guess your details.</span>}
-        </li>
-        <li>
-          <span className="today-step-label">Make</span>
-          <span className="today-step-value">{t.versions} trial reels</span>
-          <span className="today-step-note">Same clip and caption, a different opening on each, so you learn which words work.</span>
-        </li>
-      </ol>
+        </div>
+      </div>
+
+      <div className="today-openings">
+        <span className="today-step-label">
+          {t.versions} openings to test, one per trial reel
+        </span>
+        <ol className="today-opening-list">
+          {details.map((d, i) => (
+            <li key={d.line}>
+              <button type="button" className={`today-opening ${i === shown ? 'is-on' : ''}`} onClick={() => setShown(i)} aria-pressed={i === shown}>
+                <span className="today-opening-n">{i + 1}</span>
+                <span className="today-opening-line">“{d.line}”</span>
+                {d.type_name && <span className="today-opening-type">{d.type_name}</span>}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <span className="today-step-note">Same clip and caption on each, so you learn which words work. Tap one to see it on the clip.</span>
+      </div>
+
+      <div className="today-caption-row">
+        <span className="today-step-label">Caption</span>
+        <span className="today-step-value today-caption">{t.caption.split('\n')[0]}</span>
+        {holes > 0 && <span className="today-step-note">Has {holes === 1 ? 'one gap' : `${holes} gaps`} for you to fill in. We never guess your details.</span>}
+      </div>
 
       {t.started_test_id ? (
         <Link to={`/tests/${t.started_test_id}`} className="today-go">
@@ -260,14 +303,15 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: (reason?: str
         </Link>
       )}
 
-      <details className="today-why">
-        <summary>Why we suggest this</summary>
-        {t.why && <p className="today-why-text">{t.why}</p>}
-        <details className="today-why today-why-inner">
-          <summary>Show the reels and comments behind it</summary>
+      <div className="today-why-box">
+        <span className="today-step-label">Why we suggest this</span>
+        <p className="today-why-lead">{t.summary || t.reasons[0]?.line}</p>
+        <details className="today-why">
+          <summary>Show the numbers, reels and comments</summary>
+          {t.why && <p className="today-why-text">{t.why}</p>}
           <Evidence reasons={t.reasons} />
         </details>
-      </details>
+      </div>
 
       {why ? (
         <TurnDown dark label="Suggest something else" busyLabel="Finding another. About 20 seconds…" onSend={(reason) => onAnother(reason)} />
@@ -427,7 +471,7 @@ export function TodayPage() {
             We’ll reuse this reel’s footage, so there’s nothing to film. Your new words go over the first three seconds.
           </p>
           <div className="today-hero">
-            <ClipPreview clip={clip} text={cleanOpenings[0]} style={d.style} size="lg" />
+            <PlayableClip clip={clip} text={cleanOpenings[0]} style={d.style} />
             <div className="today-hero-side">
               <p className="today-clip-shows">{clip.shows || clip.about}</p>
               <p className="today-clip-stats">

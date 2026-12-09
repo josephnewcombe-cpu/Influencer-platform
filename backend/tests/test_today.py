@@ -348,3 +348,22 @@ def test_why_never_claims_how_something_performed_and_the_winning_kind_leads():
     ]
     assert [d["line"] for d in today.lead_first(details, "story_opener")] == ["b", "c", "a"]
     assert today.lead_first(details, None) == details
+
+
+def test_the_one_line_reason_uses_only_our_numbers():
+    plan = {
+        "lead_type": "story_opener",
+        "results": [
+            {"type": "story_opener", "usual_views": 1350, "reels": 6},
+            {"type": "question", "usual_views": 1000, "reels": 5},
+        ],
+        "subjects": [{"label": "bath time", "lift": 1.8}],
+    }
+    clip = {"times_usual": 2.3}
+    assert today.summary(plan, clip) == "Your story openings get about 35% more views than your other kinds of opening."
+    # No clear winning kind: the clip's own lift, then a subject's, then a plain line with no numbers.
+    plan["lead_type"] = None
+    assert today.summary(plan, clip) == "This clip got about 2.3x your usual views, so it's worth new words."
+    assert "1.8x" in today.summary(plan, {"times_usual": 1.0})
+    plan["subjects"] = []
+    assert not any(ch.isdigit() for ch in today.summary(plan, {"times_usual": 1.0}).replace(str(today.VERSIONS), ""))
