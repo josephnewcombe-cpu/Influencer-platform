@@ -120,13 +120,24 @@ def clips(session: Session, creator: Creator) -> list[dict]:
 
 # Numbers in a caption: "20-45 minutes", "4cm", "four years". A number she never wrote is a detail
 # we would be inventing about her life, so it becomes a gap for her to fill.
-_UNITS = r"(?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|yrs?|times|cm|mm|m|km|kg|g|lbs?|ml|l|%|k)"
+_UNITS = (
+    r"(?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|yrs?|times|"
+    r"centimet(?:re|er)s?|millimet(?:re|er)s?|met(?:re|er)s?|inch(?:es)?|feet|foot|miles?|pounds?|kilos?|stone|"
+    r"cm|mm|m|km|kg|g|lbs?|ml|l|%|k)"
+)
+_ORDINALS = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\d+(?:st|nd|rd|th))"
+# "spent a year", "for a month": a span of her life stated as fact, said without a digit.
+_SPAN = re.compile(
+    r"\b(?:for|spent|after|took|over|nearly|almost|about|than|whole|entire)\s+(an?\s+(?:hour|week|month|year))s?\b",
+    re.IGNORECASE,
+)
 _WORDS = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|"
     r"hundred|a few|several)"
 )
 _NUMBER = re.compile(
-    rf"\b(?:\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*{_UNITS}?|{_WORDS}(?:\s*(?:-|–|to)\s*{_WORDS})?\s+{_UNITS})(?![\w])",
+    rf"\b(?:\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*{_UNITS}?|{_WORDS}(?:\s*(?:-|–|to)\s*{_WORDS})?\s+{_UNITS}"
+    rf"|{_ORDINALS}\s+{_UNITS})(?![\w])",
     re.IGNORECASE,
 )
 
@@ -140,15 +151,25 @@ def guard_numbers(caption: str, own: list[str]) -> tuple[str, list[str]]:
     corpus = _norm(" ".join(own))
     replaced: list[str] = []
 
+    def written(found: str) -> bool:
+        return bool(re.search(rf"(?<![\w]){re.escape(_norm(found).strip())}(?![\w])", corpus))
+
     def swap(m: re.Match) -> str:
         found = m.group(0)
-        if re.search(rf"(?<![\w]){re.escape(_norm(found).strip())}(?![\w])", corpus):
+        if written(found):
             return found
         replaced.append(found)
         unit = re.search(rf"(\s*)({_UNITS})$", found, re.IGNORECASE)
-        return "[how many]" + (unit.group(1) + unit.group(2) if unit else "")
+        gap = "[which]" if re.match(_ORDINALS, found, re.IGNORECASE) else "[how many]"
+        return gap + (unit.group(1) + unit.group(2) if unit else "")
 
-    out = _NUMBER.sub(swap, caption)
+    def span(m: re.Match) -> str:
+        if written(m.group(1)):
+            return m.group(0)
+        replaced.append(m.group(1))
+        return m.group(0)[: m.start(1) - m.start(0)] + "[how long]"
+
+    out = _SPAN.sub(span, _NUMBER.sub(swap, caption))
     return out, replaced
 
 
@@ -332,13 +353,15 @@ def _opening(raw, evidence: list[dict], plan: dict, creator: Creator, own: list[
             unique.append(p)
     if not unique:
         return None  # an opening we can't trace back to her own account is a guess
+    # The model's reason, unless it was all unchecked claims; then the evidence speaks for itself.
+    why = no_claims(str(raw.get("why") or ""))[:240] or f"Built on this from your account: {unique[0]['line']}"
     if type_line := _type_proof(plan, kind):
         unique.insert(0, type_line)
     return {
         "line": line,
         "type": kind,
         "type_name": HOOK_NAMES.get(kind or "", "").split(" (")[0] or None,
-        "why": no_claims(str(raw.get("why") or ""))[:240],
+        "why": why,
         "evidence": unique[:4],
     }
 
@@ -476,6 +499,22 @@ def replace_opening(
     return new
 
 
+def summary(plan: dict, clip: dict) -> str:
+    """The one plain sentence that opens "why we suggest this", built only from our own numbers:
+    the kind of opening that wins for this creator, else the clip, else the subject that travels."""
+    res = plan.get("results") or []
+    if plan.get("lead_type") and len(res) >= 2 and res[1]["usual_views"] > 0:
+        more = round((res[0]["usual_views"] / res[1]["usual_views"] - 1) * 20) * 5
+        name = LABEL_PLURAL[res[0]["type"]]
+        return f"Your {name} get about {more}% more views than your other kinds of opening."
+    if clip.get("times_usual", 0) >= 1.2:
+        return f"This clip got about {clip['times_usual']:g}x your usual views, so it's worth new words."
+    for s in plan.get("subjects") or []:
+        if (s.get("lift") or 0) >= 1.2:
+            return f"Reels about {s['label']} get about {s['lift']:g}x your usual views."
+    return f"It's footage we've watched, with {VERSIONS} different openings so you learn which words work."
+
+
 def pick(session: Session, creator: Creator, model: ModelClient, now: datetime | None = None) -> dict | None:
     """Choose today's one thing to make, and store it on the creator."""
     from app.services.nextup import gather
@@ -487,8 +526,13 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         return None
     evidence = evidence[:MAX_EVIDENCE]
     before = (creator.today or {}).get("history") or []
-    recent_clips = [h.get("post_id") for h in before[-REMEMBER:]]
-    recent_lines = [h.get("first_line") for h in before[-REMEMBER:] if h.get("first_line")]
+    # A pick that was rebuilt before she ever saw it says nothing about what she wants: it gives way
+    # to this one instead of counting against its clip. Only what she saw, or turned down, steers.
+    if before and not before[-1].get("seen") and before[-1].get("day") == now.date().isoformat():
+        before = before[:-1]
+    shown = [h for h in before if h.get("seen")][-REMEMBER:]
+    recent_clips = [h.get("post_id") for h in shown]
+    recent_lines = [h.get("first_line") for h in shown if h.get("first_line")]
     # Prefer footage not suggested lately, but never run out of footage to offer.
     fresh = [c for c in footage if c["post_id"] not in recent_clips] or footage
     examples, usual_length = _caption_examples(session, creator)
@@ -557,6 +601,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
 
     out = {
         "headline": (found.get("headline") or "").strip()[:140] or f"New words on your best clip, {len(openings)} ways",
+        "summary": summary(plan, clip),
         "why": no_claims(found.get("why") or "")[:600],
         "clip": clip,
         "openings": openings,
@@ -578,6 +623,17 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
     creator.today = out
     session.flush()
     return out
+
+
+def mark_seen(creator: Creator) -> bool:
+    """Note that she has been shown the current pick, so it counts when choosing the next one.
+    True if this changed anything (the caller commits)."""
+    today = creator.today or {}
+    history = today.get("history") or []
+    if not today.get("headline") or not history or history[-1].get("seen"):
+        return False
+    creator.today = {**today, "history": history[:-1] + [{**history[-1], "seen": True}]}
+    return True
 
 
 def public(today: dict | None) -> dict | None:
