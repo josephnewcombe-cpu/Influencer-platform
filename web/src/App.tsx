@@ -14,6 +14,7 @@ import {
   type TestT,
   type VerdictT,
 } from './api'
+import { ExploreGrid, TabBar, TodayCard, TodayPage, type Today } from './today'
 
 // ---------- shared bits ----------
 
@@ -773,7 +774,7 @@ const SHOOT: Record<string, string> = { clip_with_text: 'Short clip with text on
 const FROM: Record<NextIdea['kind'], string> = { winner: 'From a reel that travelled', same_clip: 'From the same clip, two results', comments: 'From your comments', pattern: 'From your trials', subject: 'From a subject that travels' }
 
 // What to film next. Each idea shows the thing in her own account that it rests on.
-function NextCard({ n, onPlan, onMore }: { n: NextReels; onPlan: (idea: NextIdea) => Promise<unknown>; onMore: () => void }) {
+function NextCard({ n, onPlan, onMore, title }: { n: NextReels; onPlan: (idea: NextIdea) => Promise<unknown>; onMore: () => void; title?: string }) {
   const [busy, setBusy] = useState<number | 'more' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pick = (i: number, idea: NextIdea) => {
@@ -786,7 +787,7 @@ function NextCard({ n, onPlan, onMore }: { n: NextReels; onPlan: (idea: NextIdea
   }
   return (
     <section className="jcard" aria-label="Your next reels">
-      <span className="card-label">Your next {n.ideas.length === 1 ? 'reel' : `${n.ideas.length} reels`}</span>
+      <span className="card-label">{title ?? `Your next ${n.ideas.length === 1 ? 'reel' : `${n.ideas.length} reels`}`}</span>
       <span className="tag tag-idea">Idea</span>
       <p className="card-title" style={{ fontSize: 19, lineHeight: '25px' }}>
         Worked out from your reels, your trials and what people say back to you.
@@ -1457,7 +1458,70 @@ const REEL_FILTERS = [
 const BEST_AT = 1.25 // times the creator's usual
 
 // Everything the app has worked out, in one place, each with what it rests on.
+// The audiences we think she speaks to, with a way to test each. Lives on Insights.
+function AudiencesCard() {
+  const nav = useNavigate()
+  const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
+  const [reading, setReading] = useState(false)
+  const live = audiences.data?.filter((h) => h.status !== 'dropped') ?? []
+  const testAudience = (h: Hypothesis) =>
+    api<Concept>('/concepts', { body: { idea: `For ${h.label}`, hypothesis_id: h.id } }).then((c) => nav(`/concepts/${c.id}`))
+  return (
+      <section className="jcard" aria-label="Audiences">
+        <span className="card-label">Audiences</span>
+        <LearnTag />
+        {live.length === 0 && <p className="card-sub">No audiences yet.</p>}
+        {live.map((h, i) => (
+          <div key={h.id} className={i ? 'card-rule' : ''}>
+            <div className="inline-heading">
+              <Line>{BULB}</Line>
+              <h2 className="card-title">{h.label}</h2>
+            </div>
+            <p className="card-sub">
+              {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
+              {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
+              {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
+              {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn-pill-dark" onClick={() => testAudience(h)}>
+                <span>Test this audience</span>
+                {ARROW}
+              </button>
+              <button
+                type="button"
+                className="btn-pill-sm"
+                style={{ marginTop: 18 }}
+                onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
+              >
+                Not for me
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="card-rule">
+          <button
+            type="button"
+            className="btn-pill-sm"
+            disabled={reading}
+            onClick={() => {
+              setReading(true)
+              api('/me/hypotheses/refresh', { method: 'POST' })
+                .then(() => audiences.reload(), () => {})
+                .finally(() => setReading(false))
+            }}
+          >
+            {reading ? 'Reading comments…' : 'Re-read my comments'}
+          </button>
+        </div>
+      </section>
+
+  )
+}
+
 function InsightsPage({ me }: { me: Me }) {
+  const growth = useLoad(() => api<Growth>('/me/growth'))
+  const remix = useLoad(() => api<RemixPick[]>('/me/remix'))
   const audit = useLoad(() => api<Audit>('/me/audit'))
   const creative = useLoad(() => api<Creative>('/me/creative'))
   const trials = useLoad(() => api<Trials>('/me/trials'))
@@ -1544,6 +1608,9 @@ function InsightsPage({ me }: { me: Me }) {
           </div>
         </section>
       )}
+      <AudiencesCard />
+      {growth.data && <GrowthCard g={growth.data} />}
+      {remix.data && <RemixCard picks={remix.data} first={false} metric={metric} />}
       <Link to="/reels" className="btn-pill-dark">
         <span>See all your reels</span>
         {ARROW}
@@ -1695,7 +1762,7 @@ type Week = {
 }
 
 // The weekly rhythm: one thing to do, and how far the follower goal is.
-function WeekCard({ week }: { week: Week }) {
+function WeekCard({ week, goalOnly = false }: { week: Week; goalOnly?: boolean }) {
   const g = week.goal
   const t = week.one_thing
   const parts = g
@@ -1706,19 +1773,23 @@ function WeekCard({ week }: { week: Week }) {
       ].filter(Boolean)
     : []
   return (
-    <section className="jcard card-highlight" aria-label="This week">
+    <section className={`jcard ${goalOnly ? '' : 'card-highlight'}`} aria-label={goalOnly ? 'Your goal' : 'Under way'}>
       <div className="week-head">
-        <span className="card-label">This week’s one thing</span>
+        <span className="card-label">{goalOnly ? 'Your goal' : 'Finish what you started'}</span>
         {week.weeks_running > 1 && <span className="tag tag-best">{week.weeks_running} weeks running</span>}
       </div>
-      <h2 className="card-title" style={{ fontSize: 22, lineHeight: '28px' }}>
-        {t.title}
-      </h2>
-      <p className="card-sub">{t.body}</p>
-      <Link to={t.to} className="btn-pill-dark">
-        <span>{t.button}</span>
-        {ARROW}
-      </Link>
+      {!goalOnly && (
+        <>
+          <h2 className="card-title" style={{ fontSize: 22, lineHeight: '28px' }}>
+            {t.title}
+          </h2>
+          <p className="card-sub">{t.body}</p>
+          <Link to={t.to} className="btn-pill-dark">
+            <span>{t.button}</span>
+            {ARROW}
+          </Link>
+        </>
+      )}
       {g && (
         <div className="goal-row">
           <div className="goal-line">
@@ -1763,16 +1834,14 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const nav = useNavigate()
   useNotice() // tidies ?connect=ok out of the address bar after the trip to Instagram
   const audit = useLoad(() => api<Audit>('/me/audit'))
-  const creative = useLoad(() => api<Creative>('/me/creative'))
   const setup = useLoad(() => api<Setup>('/me/setup'))
-  const trials = useLoad(() => api<Trials>('/me/trials'))
   const next = useLoad(() => api<NextReels>('/me/next'))
-  const working = useLoad(() => api<Working>('/me/working'))
+  const today = useLoad(() => api<{ today: Today | null }>('/me/today'))
   const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
   useEffect(() => {
     if (!setupBusy) return
     // While the first read runs, keep the steps and the findings below them fresh.
-    const t = setTimeout(() => (setup.reload(), audit.reload(), creative.reload(), trials.reload()), 6000)
+    const t = setTimeout(() => (setup.reload(), audit.reload(), next.reload(), today.reload()), 6000)
     return () => clearTimeout(t)
   }, [setup.data, setupBusy])
   const concepts = useLoad(() => api<Idea[]>('/me/ideas'))
@@ -1780,14 +1849,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const wins = useLoad(() => api<Win[]>('/me/wins'))
   const week = useLoad(() => api<Week>('/me/week'))
   const verdicts = useLoad(() => api<VerdictT[]>('/me/verdicts'))
-  const audiences = useLoad(() => api<Hypothesis[]>('/me/hypotheses'))
-  const themes = useLoad(() => api<Theme[]>('/me/themes'))
-  const growth = useLoad(() => api<Growth>('/me/growth'))
-  const remix = useLoad(() => api<RemixPick[]>('/me/remix'))
   const [idea, setIdea] = useState('')
-  const [reading, setReading] = useState(false)
-  const testAudience = (h: Hypothesis) =>
-    api<Concept>('/concepts', { body: { idea: `For ${h.label}`, hypothesis_id: h.id } }).then((c) => nav(`/concepts/${c.id}`))
 
   useEffect(() => {
     if (audit.data?.status !== 'waiting') return
@@ -1795,8 +1857,6 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
     return () => clearTimeout(t)
   }, [audit])
 
-  const metric = audit.data?.status === 'ready' ? metricWord(audit.data.lead_metric) : 'shares'
-  const live = audiences.data?.filter((h) => h.status !== 'dropped') ?? []
   const ideaTag = (c: Idea) =>
     c.stage === 'finished' ? (
       <span className="tag tag-learn">Learn</span>
@@ -1806,7 +1866,9 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       <span className="tag tag-test">Test</span>
     )
   const needsYou = (concepts.data ?? []).filter((c) => (c.stage === 'ready_to_post' || c.note.startsWith('Paused')) && c.to !== week.data?.one_thing.to)
-  const [lead, ...moreThemes] = themes.data ?? []
+  // The week's one thing leads only when it is a test already under way; otherwise today's pick does.
+  const underway = week.data && week.data.one_thing.to !== '/ideas'
+  const t = today.data?.today
   const addIdea = (text: string) => api<Concept>('/concepts', { body: { idea: text } }).then((c) => nav(`/concepts/${c.id}`))
 
   return (
@@ -1822,16 +1884,8 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
-      {next.data && next.data.ideas.length > 0 && (
-        <NextCard
-          key={next.data.seen_at}
-          n={next.data}
-          onPlan={(idea) => api<{ id: string }>('/me/plans', { body: { idea: idea.idea, first_line: idea.first_line, format: idea.format, why: idea.why } }).then((p) => nav(`/plans/${p.id}`))}
-          onMore={() => api('/me/next', { method: 'POST' }).then(() => setTimeout(next.reload, 45000))}
-        />
-      )}
-      {working.data && (working.data.subjects.length + working.data.captions.length > 0 || working.data.voice) && <WorkingCard w={working.data} />}
-      {trials.data && trials.data.trials > 0 && <TrialsCard t={trials.data as Exclude<Trials, { trials: 0 }>} />}
+      {t && <TodayCard key={t.made_at} t={t} onAnother={() => api<{ today: Today }>('/me/today', { method: 'POST' }).then(today.reload)} />}
+      {week.data && (underway || week.data.goal) && <WeekCard week={week.data} goalOnly={!underway} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
         <section key={w.id} className="jcard card-win" aria-label="Good news">
@@ -1856,7 +1910,6 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </div>
         </section>
       ))}
-      {week.data && <WeekCard week={week.data} />}
       {needsYou.map((c) => (
         <Link key={c.id} to={c.to} className="jcard card-highlight" style={{ textDecoration: 'none' }}>
           <span className="card-label">Waiting for you</span>
@@ -1883,7 +1936,6 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </div>
         </section>
       ))}
-
       {verdicts.data?.map((v) => (
         <section key={v.id} className="jcard card-highlight" aria-label="Verdict">
           <span className="card-label">Verdict · {v.confidence} confidence</span>
@@ -1895,19 +1947,15 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </Link>
         </section>
       ))}
-
-      {growth.data && <GrowthCard g={growth.data} />}
-      <Link to="/numbers" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
-        <span>See all your numbers</span>
-        {ARROW}
-      </Link>
-      <Link to="/schedule" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
-        <span>Schedule a reel</span>
-        {ARROW}
-      </Link>
-
-      {concepts.data?.length === 0 && remix.data && <RemixCard picks={remix.data} first metric={metric} />}
-
+      {next.data && next.data.ideas.length > 0 && (
+        <NextCard
+          key={next.data.seen_at}
+          title={t ? 'Other ideas' : undefined}
+          n={next.data}
+          onPlan={(idea) => api<{ id: string }>('/me/plans', { body: { idea: idea.idea, first_line: idea.first_line, format: idea.format, why: idea.why } }).then((p) => nav(`/plans/${p.id}`))}
+          onMore={() => api('/me/next', { method: 'POST' }).then(() => setTimeout(next.reload, 45000))}
+        />
+      )}
       {audit.data?.status !== 'ready' && (
       <section className="jcard" aria-label="What works for you">
         <span className="card-label">What works for you</span>
@@ -1930,106 +1978,6 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         )}
       </section>
       )}
-      {audit.data?.status === 'ready' && !(working.data && working.data.subjects.length + working.data.captions.length > 0) && (
-        <Link to="/insights" className="btn-pill-outline" style={{ textDecoration: 'none' }}>
-          <span>See all insights and evidence</span>
-          {ARROW}
-        </Link>
-      )}
-
-
-      {lead && (
-        <section className="jcard" aria-label="What your comments say">
-          <span className="card-label">What your comments say</span>
-          <div className="inline-heading">
-            <Line>
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </Line>
-            <h2 className="card-title">
-              {THEME_KIND[lead.kind] ?? lead.kind}: {lead.label}
-            </h2>
-          </div>
-          <p className="card-sub">
-            {lead.comment_count} comments{lead.reels > 1 ? ` on ${lead.reels} reels` : ''}
-          </p>
-          {lead.idea && (
-            <button type="button" className="btn-pill-dark" onClick={() => addIdea(lead.idea!)}>
-              <span>Make this video</span>
-              {ARROW}
-            </button>
-          )}
-          {moreThemes.length > 0 && (
-            <div className="finding-list card-rule">
-              {moreThemes.map((t) => (
-                <div key={t.id} className="finding-item">
-                  <p className="finding-text">
-                    {THEME_KIND[t.kind] ?? t.kind}: {t.label}
-                  </p>
-                  <span className="finding-meta">
-                    {t.comment_count} comments{t.reels > 1 ? ` on ${t.reels} reels` : ''}
-                  </span>
-                  {t.idea && (
-                    <button type="button" className="btn-pill-sm mt-2 w-fit" onClick={() => addIdea(t.idea!)}>
-                      <span>Make this video</span>
-                      {ARROW}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      <section className="jcard" aria-label="Audiences">
-        <span className="card-label">Audiences</span>
-        <LearnTag />
-        {live.length === 0 && <p className="card-sub">No audiences yet.</p>}
-        {live.map((h, i) => (
-          <div key={h.id} className={i ? 'card-rule' : ''}>
-            <div className="inline-heading">
-              <Line>{BULB}</Line>
-              <h2 className="card-title">{h.label}</h2>
-            </div>
-            <p className="card-sub">
-              {h.status === 'confirmed' ? 'Confirmed' : h.source === 'comments' ? 'Spotted in your comments' : 'Your guess'}
-              {h.comment_posts >= 2 && ` · ${h.comment_count} comments across ${h.comment_posts} reels`}
-              {h.tests_won > 0 && ` · ${h.tests_won} winning test${h.tests_won > 1 ? 's' : ''}`}
-              {h.tests_flat > 0 && ` · ${h.tests_flat} flat test${h.tests_flat > 1 ? 's' : ''}`}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="btn-pill-dark" onClick={() => testAudience(h)}>
-                <span>Test this audience</span>
-                {ARROW}
-              </button>
-              <button
-                type="button"
-                className="btn-pill-sm"
-                style={{ marginTop: 18 }}
-                onClick={() => api(`/hypotheses/${h.id}/drop`, { method: 'POST' }).then(audiences.reload)}
-              >
-                Not for me
-              </button>
-            </div>
-          </div>
-        ))}
-        <div className="card-rule">
-          <button
-            type="button"
-            className="btn-pill-sm"
-            disabled={reading}
-            onClick={() => {
-              setReading(true)
-              api('/me/hypotheses/refresh', { method: 'POST' })
-                .then(() => (audiences.reload(), themes.reload()), () => {})
-                .finally(() => setReading(false))
-            }}
-          >
-            {reading ? 'Reading comments…' : 'Re-read my comments'}
-          </button>
-        </div>
-      </section>
-
       <section className="jcard card-ideas" aria-label="Your ideas">
         <div className="ideas-header">
           <span className="card-label" style={{ marginBottom: 0 }}>
@@ -2071,7 +2019,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
         )}
       </section>
 
-      {!!concepts.data?.length && remix.data && <RemixCard picks={remix.data} first={false} metric={metric} />}
+      <ExploreGrid />
 
       <footer className="space-y-2 pt-4 text-center" style={{ fontSize: 13, lineHeight: '17px', color: 'var(--muted)' }}>
         {me.email && <p>Signed in as {me.email}</p>}
@@ -3886,6 +3834,8 @@ function Root() {
     if (!me.instagram) return <Connect />
     if (!me.onboarding?.viewer) return <Onboarding name={me.display_name} me={me} onDone={loadMe} />
     return (
+      <>
+      <TabBar />
       <Routes>
         <Route path="/" element={<Home me={me} reloadMe={loadMe} />} />
         <Route path="/reels" element={<ReelsPage me={me} />} />
@@ -3896,9 +3846,11 @@ function Root() {
         <Route path="/settings" element={<SettingsPage me={me} reloadMe={loadMe} />} />
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/plans/:id" element={<PlanPage />} />
+        <Route path="/today" element={<TodayPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />
       </Routes>
+      </>
     )
   }
   return (

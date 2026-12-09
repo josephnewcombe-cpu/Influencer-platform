@@ -67,6 +67,7 @@ from app.services import (
     setup,
     similar,
     themes,
+    today,
     trials,
     verdicts,
 )
@@ -496,6 +497,119 @@ def redo_next(creator: Creator = Depends(current_creator)):
     """Fresh ideas, for instance once these have been used."""
     jobs.defer("next_reels", creator_id=str(creator.id))
     return {"queued": True}
+
+
+# --- Try this today ---------------------------------------------------------------------------------
+
+
+@router.get("/me/today")
+def my_today(creator: Creator = Depends(current_creator)):
+    """The one thing to make today: clip, words, overlay, caption and how many versions, with why.
+
+    Refreshed each morning. If the stored one is from an earlier day, a fresh one is queued and the
+    old one is shown until it lands."""
+    if today.is_stale(creator.today):
+        jobs.defer("today_pick", creator_id=str(creator.id))
+    return {"today": today.public(creator.today)}
+
+
+@router.post("/me/today")
+def redo_today(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """A different recommendation now, steering away from the last few."""
+    try:
+        out = today.pick(session, creator, get_model_client())
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(502, "We couldn't work out a new one just now. Try again in a moment.") from exc
+    if out is None:
+        session.rollback()
+        raise HTTPException(409, "We need a few more reels we can watch before we can suggest one.")
+    session.commit()
+    return {"today": today.public(out)}
+
+
+class TodayStartIn(BaseModel):
+    post_id: uuid.UUID
+    openings: list[str] = Field(min_length=2, max_length=6)
+    caption: str = Field(min_length=2, max_length=2200)
+    style: str = Field(pattern="^(classic|label|shade)$")
+    idea: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/me/today/start", status_code=201)
+def start_today(
+    body: TodayStartIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """Turn the creator's choices into trial versions: one clip, their openings, one caption, one style."""
+    openings = []
+    for o in body.openings:
+        o = " ".join(o.split())
+        if not o or len(o) > 90:
+            raise HTTPException(400, "Each opening needs to be between 1 and 90 characters.")
+        if o.lower() not in {x.lower() for x in openings}:
+            openings.append(o)
+    if len(openings) < 2:
+        raise HTTPException(400, "Write at least two different openings to compare.")
+    if re.search(r"\[[^\]]*\]", body.caption):
+        raise HTTPException(400, "Fill in the parts of the caption in [square brackets] first.")
+    post = session.get(Post, body.post_id)
+    acct = session.get(IgAccount, post.ig_account_id) if post else None
+    if post is None or acct is None or acct.creator_id != creator.id:
+        raise HTTPException(404)
+    ig = get_instagram_client()
+    try:
+        token = accounts.token_for(session, acct, ig, get_cipher())
+        test, variants = remix.start(
+            session, creator, post, ig, token, get_storage(), get_model_client(),
+            hooks=openings, caption=body.caption.strip(), style=body.style,
+            idea=(body.idea or "").strip() or f"Today: {openings[0]}",
+        )  # fmt: skip
+    except (remix.RemixError, builder.BuildError) as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    except InstagramError as exc:
+        session.rollback()
+        raise HTTPException(400, "Instagram didn't answer. Reconnect your account and try again.") from exc
+    if creator.today:
+        creator.today = {**creator.today, "started_test_id": str(test.id)}
+    session.commit()
+    for v in variants:
+        jobs.defer("render_variant", variant_id=str(v.id))
+    return _test_out(session, test)
+
+
+class TodayOptionsIn(BaseModel):
+    kind: str = Field(pattern="^(hook|caption)$")
+    current: str = Field(default="", max_length=2200)
+    about: str = Field(default="", max_length=400)
+    nudge: str | None = Field(default=None, pattern="^(shorter|bolder|warmer|funnier|plainer)$")
+
+
+@router.post("/me/today/options")
+def today_options(
+    body: TodayOptionsIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """Other ways to word one opening or the caption, in the creator's voice, before anything is built."""
+    try:
+        options, _ = logged_call(
+            session,
+            get_model_client(),
+            "more_options",
+            {"today": True, "kind": body.kind, "nudge": body.nudge},
+            "more_options",
+            creator_id=creator.id,
+            kind=body.kind,
+            concept=body.about or ((creator.today or {}).get("headline") or "today's reel"),
+            current=body.current,
+            voice=_voice(session, creator, body.kind),
+            nudge=body.nudge,
+            n=4,
+        )
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(502, "We couldn't write more options just now. Try again in a moment.") from exc
+    session.commit()
+    return {"kind": body.kind, "options": options}
 
 
 def _watched(session: Session, acct_ids) -> int:

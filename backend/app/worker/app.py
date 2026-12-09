@@ -237,6 +237,45 @@ def weekly_ideas(timestamp: int) -> int:
     return len(ids)
 
 
+def _connected_creators() -> set[str]:
+    from sqlalchemy import select
+
+    from app.models import IgAccount
+
+    with unit_of_work() as s:
+        return {
+            str(i)
+            for i in s.scalars(
+                select(IgAccount.creator_id).where(
+                    IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None)
+                )
+            )
+        }
+
+
+@app.periodic(cron="0 5 * * *")
+@app.task(queue="analyse", queueing_lock="daily_today")
+def daily_today(timestamp: int) -> int:
+    """Every morning: a fresh "try this today" for every connected creator."""
+    ids = _connected_creators()
+    for creator_id in ids:
+        today_pick.defer(creator_id=creator_id)
+    return len(ids)
+
+
+@app.task(queue="analyse", queueing_lock="today_pick")
+def today_pick(creator_id: str) -> int:
+    """Choose the one clip, words, overlay and caption to try today."""
+    from app.models import Creator
+    from app.services import today
+
+    _, _, model, _ = _deps()
+    with unit_of_work() as s:
+        creator = s.get(Creator, uuid.UUID(creator_id))
+        out = today.pick(s, creator, model) if creator else None
+    return out["versions"] if out else 0
+
+
 @app.task(queue="analyse")
 def next_reels(creator_id: str) -> int:
     """Turn what the reels, trials and comments show into a few ideas to make next."""
@@ -253,6 +292,9 @@ def next_reels(creator_id: str) -> int:
             except Exception:
                 log.exception("could not work out what is working for %s", creator_id)
         out = nextup.suggest(s, creator, model) if creator else None
+        first = creator is not None and creator.today is None
+    if first:
+        today_pick.defer(creator_id=creator_id)  # the first one, as soon as there is evidence for it
     return len(out["ideas"]) if out else 0
 
 
