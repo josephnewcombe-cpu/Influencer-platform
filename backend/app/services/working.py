@@ -61,6 +61,8 @@ def subjects(session: Session, creator: Creator, model: ModelClient, reels: list
         creator_id=creator.id,
         topics=[r["tags"]["topic"].strip()[:160] for r in noted],
         n=MAX_SUBJECTS,
+        # Last run's labels, so Insights and Today keep naming the same subject the same way.
+        previous=[sub["label"] for sub in (creator.working or {}).get("subjects") or []],
     )
     out, placed = [], set()
     for g in found or []:

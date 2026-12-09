@@ -73,6 +73,8 @@ def detect_themes(
         creator_id=creator.id,
         comments=texts,
         existing_ideas=ideas[-20:],
+        # Last run's labels, so the same comments keep the same theme from day to day.
+        previous=[t.label for t in current(session, creator.id)][:8],
     )
     session.execute(delete(CommentTheme).where(CommentTheme.creator_id == creator.id))
     out = []

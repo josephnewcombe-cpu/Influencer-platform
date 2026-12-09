@@ -280,3 +280,53 @@ def test_feedback_becomes_standing_rules_in_the_prompt():
     rules = feedback_rules([{"what": "opening", "line": "Be honest:", "reason": "too clickbaity"}])
     assert "standing rules" in rules and "'Be honest:', because: 'too clickbaity'" in rules
     assert feedback_rules([]) == ""
+
+
+def test_openings_that_invent_details_or_promise_a_payoff_are_dropped_and_themes_show_once(session, fake_ig, cipher):
+    creator, acct = _account(session, fake_ig, cipher)
+    for i in range(8):
+        _reel(session, acct, i, 1000 * (i + 1), watched=True, shows=f"Moment {i}")
+    session.add(
+        CommentTheme(
+            creator_id=creator.id,
+            kind="question",
+            label="How do you stay calm",
+            comment_count=9,
+            post_ids=[],
+            examples=["How are you so calm?"],
+        )  # fmt: skip
+    )
+    session.flush()
+    plan = today.opening_plan(session, creator)
+    evidence = [
+        {"kind": "comments", "key": "theme:how do you stay calm", "detail": "", "reels": [],
+         "line": "Viewers ask: How do you stay calm (9 comments).", "comments": ["How are you so calm?"]},
+    ]  # fmt: skip
+    own = ["Caption number 1 about bedtime"]
+    raws = [
+        {"line": "My baby woke every 45 minutes", "based_on": [0]},  # a number she never wrote
+        {"line": "I tried everything. Here is what happened", "based_on": [0]},  # a payoff the clip can't show
+        {"line": "How do I stay calm? I don't, always", "based_on": [0], "uses": ["comments"], "type": "question"},
+    ]
+    out = today._openings(raws, evidence, plan, creator, set(), own)
+    assert [o["line"] for o in out] == ["How do I stay calm? I don't, always"]
+    themes = [e for e in out[0]["evidence"] if e["kind"] == "comments"]
+    assert len(themes) == 1  # the same theme from the evidence and from "uses" is shown once
+
+
+def test_theme_and_subject_labels_from_last_time_are_offered_back(session, fake_ig, cipher, monkeypatch):
+    from app.services import themes
+
+    creator, _ = _account(session, fake_ig, cipher)
+    session.add(CommentTheme(creator_id=creator.id, kind="topic", label="Both of us neurodivergent", comment_count=14))
+    session.flush()
+    seen = {}
+    monkeypatch.setattr(themes, "recent_comments", lambda *a: ([f"comment number {i}" for i in range(6)], ["p"] * 6))
+
+    class Spy(FakeModelClient):
+        def comment_themes(self, **kw):
+            seen.update(kw)
+            return super().comment_themes(**kw)
+
+    themes.detect_themes(session, creator, Spy())
+    assert seen["previous"] == ["Both of us neurodivergent"]
