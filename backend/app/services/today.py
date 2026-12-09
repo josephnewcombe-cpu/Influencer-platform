@@ -151,7 +151,7 @@ def guard_numbers(caption: str, own: list[str]) -> tuple[str, list[str]]:
     return out, replaced
 
 
-CLIP_FIELDS = ("shows", "about", "format", "sound", "times_usual", "first_line", "times_posted")
+CLIP_FIELDS = ("shows", "about", "format", "sound", "times_usual", "first_line", "times_posted", "seconds")
 HOOK_NAMES = {
     "question": "a question",
     "claim": "a bold claim",
@@ -247,6 +247,7 @@ def _subject_proof(creator: Creator, label: str) -> dict | None:
         if sub.get("label") == label and sub.get("usual_views"):
             return {
                 "kind": "subject",
+                "key": f"subject:{label.strip().lower()}",
                 "line": (
                     f"Your reels about {label.lower()} get a usual {sub['usual_views']:,} views, about "
                     f"{sub.get('lift', 1):g}x your usual ({sub.get('reels', 0)} reels)."
@@ -262,6 +263,7 @@ def _theme_proof(theme: dict | None) -> dict | None:
         return None
     return {
         "kind": "comments",
+        "key": f"theme:{theme['label'].strip().lower()}",
         "line": f"Your comments say this most: {theme['label'].rstrip('.')} ({theme['comments']} comments).",
         "reels": [],
         "comments": theme.get("examples") or [],
@@ -282,19 +284,38 @@ def _type_proof(plan: dict, kind: str | None) -> dict | None:
     }
 
 
-def _opening(raw, evidence: list[dict], plan: dict, creator: Creator) -> dict | None:
-    """One opening with the evidence it rests on, in our words and numbers. None if it rests on nothing."""
+# Openings that promise more than one short clip can show: a reveal, a story, steps, a payoff.
+PROMISES = re.compile(
+    r"\b(here'?s what happened|here is what happened|what happened next|watch (till|until|to) the end|"
+    r"wait for it|keep watching|step[- ]by[- ]step|here'?s how|here is how|the ending|part \d|story ?time)\b",
+    re.IGNORECASE,
+)
+
+
+def _opening(raw, evidence: list[dict], plan: dict, creator: Creator, own: list[str] | None = None) -> dict | None:
+    """One opening with the evidence it rests on, in our words and numbers. None if it rests on nothing,
+    promises a payoff the clip can't show, or states a number she has never written."""
     if not isinstance(raw, dict):
         return None
     line = " ".join(str(raw.get("line") or raw.get("text") or "").split()).strip('"“”')[:90]
-    if not line:
+    if not line or PROMISES.search(line):
         return None
+    if own is not None and guard_numbers(line, own)[1]:
+        return None  # "woke every 45 minutes": a detail of her life we would be making up
     kind = raw.get("type") if raw.get("type") in HOOK_NAMES else None
     proof = []
     for i in raw.get("based_on") or []:
         if isinstance(i, int) and 0 <= i < len(evidence):
             e = evidence[i]
-            proof.append({"kind": e["kind"], "line": e["line"], "reels": e["reels"], "comments": e["comments"]})
+            proof.append(
+                {
+                    "kind": e["kind"],
+                    "key": e.get("key"),
+                    "line": e["line"],
+                    "reels": e["reels"],
+                    "comments": e["comments"],
+                }
+            )
     uses = set(raw.get("uses") or [])
     if "subject" in uses and plan.get("subjects"):
         proof.append(_subject_proof(creator, plan["subjects"][0]["label"]))
@@ -303,8 +324,10 @@ def _opening(raw, evidence: list[dict], plan: dict, creator: Creator) -> dict | 
     proof = [p for p in proof if p]
     seen, unique = set(), []
     for p in proof:
-        if p["line"] not in seen:
-            seen.add(p["line"])
+        # The same comment theme or subject can arrive twice, worded differently: show it once.
+        key = p.get("key") or p["line"]
+        if key not in seen:
+            seen.add(key)
             unique.append(p)
     if not unique:
         return None  # an opening we can't trace back to her own account is a guess
@@ -319,10 +342,12 @@ def _opening(raw, evidence: list[dict], plan: dict, creator: Creator) -> dict | 
     }
 
 
-def _openings(raws: list, evidence: list[dict], plan: dict, creator: Creator, taken: set[str]) -> list[dict]:
+def _openings(
+    raws: list, evidence: list[dict], plan: dict, creator: Creator, taken: set[str], own: list[str] | None = None
+) -> list[dict]:
     out: list[dict] = []
     for raw in raws:
-        o = _opening(raw, evidence, plan, creator)
+        o = _opening(raw, evidence, plan, creator, own)
         # A new test needs new words: an opening she has posted or turned down is not a variation.
         if o and _plain(o["line"]) not in taken and _plain(o["line"]) not in {_plain(x["line"]) for x in out}:
             out.append(o)
@@ -375,7 +400,8 @@ def replace_opening(
         {"creator_id": str(creator.id), "replace": True},
         "today_opening",
         creator_id=creator.id,
-        clip={k: clip.get(k) for k in ("shows", "about", "format")},
+        clip={k: clip.get(k) for k in ("shows", "about", "format", "seconds")},
+        examples=_caption_examples(session, creator)[0],
         evidence=[{"kind": e["kind"], "line": e["line"], "detail": e["detail"]} for e in evidence],
         hooks=plan,
         voice=(creator.working or {}).get("voice") or {},
@@ -386,7 +412,7 @@ def replace_opening(
     taken = {_plain(h) for h in used + current} | {
         _plain(f["line"]) for f in creator.today_feedback or [] if f.get("line")
     }
-    options = _openings(found or [], evidence, plan, creator, taken)
+    options = _openings(found or [], evidence, plan, creator, taken, _own_captions(session, creator))
     if not options:
         session.flush()
         return None
@@ -449,9 +475,10 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
     clip = fresh[idx]
 
     taken = {_plain(h) for h in used} | {_plain(f["line"]) for f in creator.today_feedback or [] if f.get("line")}
-    details = _openings(found.get("openings") or [], evidence, plan, creator, taken)
+    own = _own_captions(session, creator)
+    details = _openings(found.get("openings") or [], evidence, plan, creator, taken, own)
     openings = [d["line"] for d in details]
-    caption, _ = guard_numbers((found.get("caption") or "").strip(), _own_captions(session, creator))
+    caption, _ = guard_numbers((found.get("caption") or "").strip(), own)
     if len(openings) < 2 or not caption:
         return None
     details = details[:VERSIONS]

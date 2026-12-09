@@ -23,17 +23,17 @@ PROMPT_VERSIONS = {
     "copy": "copy-v1",
     "tag": f"tag-v2-vocab{VOCABULARY_VERSION}",
     "comment_groups": "comments-v2",
-    "comment_themes": "themes-v1",
+    "comment_themes": "themes-v2",
     "remix_hooks": "remix-v1",
     "verdict_wording": "verdict-words-v1",
     "audience_expand": "audience-v2",
     "more_options": "options-v1",
     "creative_audit": "creative-v1",
     "next_reels": "next-v1",
-    "group_topics": "topics-v1",
+    "group_topics": "topics-v2",
     "voice_profile": "voice-v1",
     "content_plan": "plan-v2",
-    "today": "today-v2",
+    "today": "today-v3",
 }
 
 
@@ -63,7 +63,9 @@ class ModelClient(Protocol):
     def draft_copy(self, *, concept: str, past_captions: list[str], n: int) -> ModelResult: ...
     def tag_video(self, *, video_path: str, caption: str) -> ModelResult: ...
     def group_comments(self, *, comments: list[str], hypotheses: list[str] = ()) -> ModelResult: ...
-    def comment_themes(self, *, comments: list[str], existing_ideas: list[str] = ()) -> ModelResult: ...
+    def comment_themes(
+        self, *, comments: list[str], existing_ideas: list[str] = (), previous: list[str] = ()
+    ) -> ModelResult: ...
     def remix_hooks(
         self,
         *,
@@ -80,7 +82,7 @@ class ModelClient(Protocol):
     ) -> ModelResult: ...
     def word_verdict(self, *, evidence: dict) -> ModelResult: ...
     def creative_audit(self, *, reels: list[dict], viewer: str, goal: str) -> ModelResult: ...
-    def group_topics(self, *, topics: list[str], n: int) -> ModelResult: ...
+    def group_topics(self, *, topics: list[str], n: int, previous: list[str] = ()) -> ModelResult: ...
     def voice_profile(self, *, strong: list[str], weak: list[str]) -> ModelResult: ...
     def content_plan(
         self, *, idea, first_line, fmt, why, voice, examples, usual_length, viewer, goal
@@ -100,7 +102,7 @@ class ModelClient(Protocol):
     def today_pick(
         self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
     ) -> ModelResult: ...
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n) -> ModelResult: ...
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()) -> ModelResult: ...
 
 
 def input_fingerprint(purpose: str, *parts) -> str:
@@ -261,7 +263,7 @@ class FakeModelClient:
             out.append({"label": label, "comment_indexes": idx, "hypothesis_index": match})
         return self._r(out)
 
-    def comment_themes(self, *, comments, existing_ideas=()):
+    def comment_themes(self, *, comments, existing_ideas=(), previous=()):
         asks = [i for i, c in enumerate(comments) if "?" in c]
         keys = ("please", "more of")
         wants = [i for i, c in enumerate(comments) if "?" not in c and any(k in c.lower() for k in keys)]
@@ -326,7 +328,7 @@ class FakeModelClient:
             }
         )
 
-    def group_topics(self, *, topics, n):
+    def group_topics(self, *, topics, n, previous=()):
         groups: dict[str, list[int]] = {}
         for i, t in enumerate(topics):
             groups.setdefault(t.lower(), []).append(i)
@@ -345,7 +347,7 @@ class FakeModelClient:
             ]
         )
 
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n):
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()):
         why = rejected[-1]["reason"] if rejected else ""
         return self._r(
             [

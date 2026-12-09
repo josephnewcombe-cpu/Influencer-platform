@@ -150,6 +150,7 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
         out.append(
             {
                 "kind": "subject",
+                "key": f"subject:{sub['label'].strip().lower()}",
                 "line": (
                     f"Your reels about {sub['label'].lower()} get a usual {sub['usual_views']:,} views, about "
                     f"{sub['lift']:g}x your usual ({sub['reels']} reels)."
@@ -171,6 +172,7 @@ def gather(session: Session, creator: Creator) -> tuple[list[dict], list[str], l
         out.append(
             {
                 "kind": "comments",
+                "key": f"theme:{t.label.strip().lower()}",
                 "line": f"{lead}: {t.label.rstrip('.')} ({t.comment_count} comments).",
                 "detail": f"a reel that answers it: {t.idea}" if t.idea else "",
                 "permalink": None,

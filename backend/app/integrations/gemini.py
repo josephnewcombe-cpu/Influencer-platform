@@ -291,7 +291,7 @@ class GeminiModelClient:
                 )
         return self._result(groups, usage)
 
-    def comment_themes(self, *, comments, existing_ideas=()):
+    def comment_themes(self, *, comments, existing_ideas=(), previous=()):
         numbered = "\n".join(f"{i}: {c[:400]}" for i, c in enumerate(comments))
         done = "\n".join(f"- {i}" for i in existing_ideas) or "(none)"
         prompt = (
@@ -305,7 +305,8 @@ class GeminiModelClient:
             "twelve words, never naming or describing an individual. idea is one concrete reel the creator "
             "could film that answers the theme, under fifteen words, written as the creator would say it; "
             "leave idea empty if nothing useful follows or it repeats an idea already on the list below.\n"
-            f"Ideas the creator already has:\n{done}\n\nComments:\n{numbered}"
+            + STEADY.format(what="themes", labels="\n".join(f"- {p}" for p in previous)) * bool(previous)
+            + f"Ideas the creator already has:\n{done}\n\nComments:\n{numbered}"
         )
         schema = _arr(
             _obj(
@@ -467,7 +468,7 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
         return self._result(out or {}, usage)
 
-    def group_topics(self, *, topics, n):
+    def group_topics(self, *, topics, n, previous=()):
         numbered = "\n".join(f"{i}: {t}" for i, t in enumerate(topics))
         prompt = (
             f"Below are short notes on what each of one creator's reels is about, numbered. Sort them into at "
@@ -476,7 +477,10 @@ class GeminiModelClient:
             "angles the creator actually takes, and keep reels together only when a viewer would say they are "
             "about the same thing. label names the subject in two to six plain words, in the creator's own terms, "
             "with no marketing words. indexes lists the reels in it. Put each reel in one subject only. Leave out "
-            "reels that fit nowhere; do not make a catch-all group.\n\n" + numbered
+            "reels that fit nowhere; do not make a catch-all group.\n"
+            + STEADY.format(what="subjects", labels="\n".join(f"- {p}" for p in previous)) * bool(previous)
+            + "\n"
+            + numbered
         )
         schema = _arr(_obj({"label": STR, "indexes": _arr(INT)}))
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.1)
@@ -593,6 +597,7 @@ class GeminiModelClient:
             f"{i}: shows {c.get('shows') or 'unknown'}; about {c.get('about') or 'unknown'}; format "
             f"{c.get('format') or 'unknown'}; sound {c.get('sound') or 'unknown'}; "
             f"{c.get('times_usual')}x their usual views; posted {c.get('times_posted') or 1} time(s) already; "
+            f"{c.get('seconds') or '?'} seconds long; "
             f"it opened with {c.get('first_line')!r}"
             for i, c in enumerate(clips)
         ]
@@ -626,6 +631,7 @@ class GeminiModelClient:
             f"openings: {n} lines of on-screen text for the first three seconds, each under seventy characters, "
             "in this creator's own spoken voice (how they would say it out loud, not a headline). "
             + opening_rules(hooks or {}, n)
+            + truth_rules(clips[0].get("seconds") if len(clips) == 1 else None)
             + "Each must be true to what the clip shows and to the evidence. Never reuse or lightly reword a "
             "line that appears in the evidence or the clip list. " + OPENING_FIELDS + "\n"
             "style: how the words are drawn over the clip: 'classic' (bold white words with a dark outline, "
@@ -666,7 +672,7 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
         return self._result(out or {}, usage)
 
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n):
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()):
         lines = [
             f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
             for i, e in enumerate(evidence)
@@ -684,12 +690,15 @@ class GeminiModelClient:
             f"Write {n} alternative openings, each under seventy characters, in their own spoken voice, each "
             "clearly different from the ones they are keeping. "
             + opening_rules(hooks or {}, n, replacing=True)
+            + truth_rules(clip.get("seconds"))
             + OPENING_FIELDS
             + "\n"
             + "\n".join(notes)
             + feedback_rules(rejected)
             + "\n\nEvidence:\n"
             + "\n".join(lines)
+            + "\n\nTheir captions (the only source for personal details):\n"
+            + ("\n".join(f"- {c!r}" for c in examples) or "(none)")
         )
         out, usage = self._generate([{"text": prompt}], _arr(OPENING_SCHEMA), temperature=0.8)
         return self._result(out or [], usage)
@@ -822,3 +831,22 @@ def _replacing_rules(hooks: dict) -> str:
     if theme:
         rules.append(f"Their comments say this most: {theme['label']!r}; an opening that answers it is welcome.")
     return " ".join(rules) + " "
+
+
+STEADY = (
+    "Last time their {what} were labelled as below. Where comments or reels still fit one, reuse that label "
+    "word for word, so what the creator sees stays steady from one day to the next; add a new label only for "
+    "something genuinely new.\n{labels}\n"
+)
+
+
+def truth_rules(seconds) -> str:
+    """What every opening must not do: invent her life, or promise what the clip can't show."""
+    length = f"The clip runs about {seconds} seconds and " if seconds else "The clip "
+    return (
+        "Every personal detail in an opening (something that happened, what their child did, a diagnosis, a "
+        "time, a number, how long something lasted) must already appear in their own captions or the evidence; "
+        "where it does not, speak to the feeling or the question instead of describing an event. "
+        f"{length}shows only what is described, with these words over it: never promise a reveal, a story, "
+        "steps or a payoff it can't show (no 'here's what happened', 'watch till the end', 'here's how'). "
+    )
