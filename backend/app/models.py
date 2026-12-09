@@ -185,6 +185,8 @@ class Creator(Base):
     working: Mapped[dict | None] = mapped_column(JSONType)
     # Today's one thing to make: clip, words, overlay, caption, versions. See app.services.today.
     today: Mapped[dict | None] = mapped_column(JSONType)
+    # What she turned down in "try this today", and why, in her words. Fed into every later pick.
+    today_feedback: Mapped[list | None] = mapped_column(JSONType)
     # When the creator confirmed they are 18 or over. The terms require it; sign-up asks once.
     adult_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
@@ -192,6 +194,16 @@ class Creator(Base):
     ig_accounts: Mapped[list[IgAccount]] = relationship(back_populates="creator")
     concepts: Mapped[list[Concept]] = relationship(back_populates="creator")
     hypotheses: Mapped[list[AudienceHypothesis]] = relationship(back_populates="creator")
+
+
+class PeriodicRun(Base):
+    """One row per run of a daily or weekly job, so each runs once per period. See app.worker.http."""
+
+    __tablename__ = "periodic_run"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    period: Mapped[str] = mapped_column(String(16), primary_key=True)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class LoginToken(Base):

@@ -503,19 +503,31 @@ def redo_next(creator: Creator = Depends(current_creator)):
 
 
 @router.get("/me/today")
-def my_today(creator: Creator = Depends(current_creator)):
+def my_today(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
     """The one thing to make today: clip, words, overlay, caption and how many versions, with why.
 
     Refreshed each morning. If the stored one is from an earlier day, a fresh one is queued and the
     old one is shown until it lands."""
-    if today.is_stale(creator.today):
+    if today.claim_refresh(creator):
+        session.commit()
         jobs.defer("today_pick", creator_id=str(creator.id))
     return {"today": today.public(creator.today)}
 
 
+class TodayAgainIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=300)
+
+
 @router.post("/me/today")
-def redo_today(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
-    """A different recommendation now, steering away from the last few."""
+def redo_today(
+    body: TodayAgainIn | None = None,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """A different recommendation now, steering away from the last few. With a reason, that reason
+    is remembered and every later pick is told to avoid the same miss."""
+    if body and body.reason and creator.today and creator.today.get("headline"):
+        today.record_feedback(creator, "pick", creator.today["headline"], body.reason)
     try:
         out = today.pick(session, creator, get_model_client())
     except Exception as exc:
@@ -576,6 +588,36 @@ def start_today(
     for v in variants:
         jobs.defer("render_variant", variant_id=str(v.id))
     return _test_out(session, test)
+
+
+class ReplaceOpeningIn(BaseModel):
+    line: str = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=2, max_length=300)
+    current: list[str] = Field(default_factory=list, max_length=8)
+
+
+@router.post("/me/today/openings/replace")
+def replace_opening(
+    body: ReplaceOpeningIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """She turned an opening down and said why. Remember it, and write one in its place."""
+    try:
+        new = today.replace_opening(
+            session, creator, get_model_client(), line=body.line, reason=body.reason, current=body.current
+        )
+    except Exception as exc:
+        session.rollback()
+        today.record_feedback(creator, "opening", body.line, body.reason)  # her reason still counts
+        session.commit()
+        raise HTTPException(502, "We couldn't write another one just now. Try again in a moment.") from exc
+    session.commit()
+    if new is None:
+        raise HTTPException(
+            409,
+            "We noted why that one doesn't fit, but couldn't find another we can back up. "
+            "Edit it yourself or remove it.",
+        )
+    return {"opening": new}
 
 
 class TodayOptionsIn(BaseModel):

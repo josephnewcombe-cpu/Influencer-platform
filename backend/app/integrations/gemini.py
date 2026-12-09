@@ -586,11 +586,14 @@ class GeminiModelClient:
                 hooks.append(h[:80])
         return self._result(hooks[:n], usage)
 
-    def today_pick(self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n):
+    def today_pick(
+        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
+    ):
         footage = [
             f"{i}: shows {c.get('shows') or 'unknown'}; about {c.get('about') or 'unknown'}; format "
             f"{c.get('format') or 'unknown'}; sound {c.get('sound') or 'unknown'}; "
-            f"{c.get('times_usual')}x their usual views; it opened with {c.get('first_line')!r}"
+            f"{c.get('times_usual')}x their usual views; posted {c.get('times_posted') or 1} time(s) already; "
+            f"it opened with {c.get('first_line')!r}"
             for i, c in enumerate(clips)
         ]
         lines = [
@@ -612,7 +615,8 @@ class GeminiModelClient:
             f"{n} trial reels that differ only in the opening words, to learn which opening works.\n"
             "Choose the clip and the evidence, and write the words.\n"
             "clip: the number of the one clip below to reuse. Prefer footage that travelled and that suits "
-            "words laid over it (a clip of something happening, not someone talking).\n"
+            "words laid over it (a clip of something happening, not someone talking). Instagram recommends "
+            "footage less each time it is reposted, so prefer a clip posted once over one already reused.\n"
             "based_on: the numbers of one to three pieces of evidence the recommendation rests on, most "
             "important first. Use a comments item when one fits.\n"
             "headline: one plain instruction under fourteen words saying what to make, e.g. 'Put a new opening "
@@ -620,9 +624,10 @@ class GeminiModelClient:
             "why: two or three plain sentences explaining why this, today, joining the clip to the evidence. "
             "Use no numbers at all (the app shows its own).\n"
             f"openings: {n} lines of on-screen text for the first three seconds, each under seventy characters, "
-            "each a clearly different angle (a question, a bold claim, a confession, a direct 'if this is you', "
-            "a named moment). Each must be true to what the clip shows and to the evidence. Never reuse or "
-            "lightly reword a line that appears in the evidence or the clip list.\n"
+            "in this creator's own spoken voice (how they would say it out loud, not a headline). "
+            + opening_rules(hooks or {}, n)
+            + "Each must be true to what the clip shows and to the evidence. Never reuse or lightly reword a "
+            "line that appears in the evidence or the clip list. " + OPENING_FIELDS + "\n"
             "style: how the words are drawn over the clip: 'classic' (bold white words with a dark outline, "
             "best on calm or dark footage), 'label' (dark words on a white label, best on busy or bright "
             "footage), or 'shade' (white words on a see-through dark panel, a safe middle). Judge from what the "
@@ -639,6 +644,7 @@ class GeminiModelClient:
             f"What they want most right now: {goal}. Who they make reels for: {viewer or 'not said'}.\n"
             + "\n".join(notes)
             + ("\nLines to steer away from (flat, or suggested recently): " + " | ".join(avoid) if avoid else "")
+            + feedback_rules(rejected)
             + "\n\nClips:\n"
             + "\n".join(footage)
             + "\n\nEvidence:\n"
@@ -651,7 +657,7 @@ class GeminiModelClient:
                 "based_on": _arr(INT),
                 "headline": STR,
                 "why": STR,
-                "openings": _arr(STR),
+                "openings": _arr(OPENING_SCHEMA),
                 "style": {"type": "STRING", "enum": ["classic", "label", "shade"]},
                 "style_why": STR,
                 "caption": STR,
@@ -659,6 +665,34 @@ class GeminiModelClient:
         )
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
         return self._result(out or {}, usage)
+
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n):
+        lines = [
+            f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
+            for i, e in enumerate(evidence)
+        ]
+        notes = []
+        if voice.get("sounds_like"):
+            notes.append(f"How they write and talk: {voice['sounds_like']}")
+        if voice.get("keep"):
+            notes.append("Habits to keep: " + "; ".join(voice["keep"]))
+        prompt = (
+            "A small Instagram creator is testing several opening lines (on-screen text for the first three "
+            "seconds) over one of their own clips. They turned one down and want a replacement.\n"
+            f"The clip shows: {clip.get('shows') or clip.get('about') or 'unknown'}.\n"
+            f"Openings they are keeping: {' | '.join(keep) or 'none'}.\n"
+            f"Write {n} alternative openings, each under seventy characters, in their own spoken voice, each "
+            "clearly different from the ones they are keeping. "
+            + opening_rules(hooks or {}, n, replacing=True)
+            + OPENING_FIELDS
+            + "\n"
+            + "\n".join(notes)
+            + feedback_rules(rejected)
+            + "\n\nEvidence:\n"
+            + "\n".join(lines)
+        )
+        out, usage = self._generate([{"text": prompt}], _arr(OPENING_SCHEMA), temperature=0.8)
+        return self._result(out or [], usage)
 
     def word_verdict(self, *, evidence):
         prompt = (
@@ -702,3 +736,89 @@ def _slim_evidence(evidence: dict) -> dict:
     keep = ("call", "confidence", "reason", "next_step", "lead_metric", "n_variants", "n_read", "min_reach",
             "round_number", "winner", "winning_elements_plain", "fatigue")  # fmt: skip
     return {k: evidence[k] for k in keep if k in evidence}
+
+
+def opening_rules(hooks: dict, n: int, replacing: bool = False) -> str:
+    """How the openings should be spread, from what has worked for this creator."""
+    if replacing:
+        return _replacing_rules(hooks)
+    rules = []
+    results = hooks.get("results") or []
+    if results:
+        rules.append(
+            "How each kind of opening has done for them (usual views): "
+            + "; ".join(f"{r['name']}: {r['usual_views']} over {r['reels']} reels" for r in results)
+            + "."
+        )
+    if hooks.get("lead_type"):
+        lead = max(n - 1, 1)
+        rules.append(
+            f"{hooks['lead_name'].capitalize()} clearly works best for them, so make {lead - 1} or {lead} of the "
+            f"openings that kind, each from a different angle or moment, and make the rest a wildcard of "
+            "another kind, so the test still learns something new."
+        )
+    else:
+        rules.append("No kind of opening clearly wins for them yet, so make each opening a different kind.")
+    subjects = hooks.get("subjects") or []
+    if subjects:
+        rules.append(
+            f"Their reels travel furthest when they are about {subjects[0]['label']!r}"
+            + (f" (then {subjects[1]['label']!r})" if len(subjects) > 1 else "")
+            + ". At least two openings must be about the strongest of these and say so plainly, using the "
+            "words they would use for it."
+        )
+    theme = hooks.get("top_theme")
+    if theme:
+        quotes = " | ".join(theme.get("examples") or [])
+        rules.append(
+            f"What their comments say most ({theme['comments']} comments, {theme['kind']}): {theme['label']!r}"
+            + (f", for example: {quotes}" if quotes else "")
+            + ". At least one opening must speak directly to this."
+        )
+    return " ".join(rules) + " "
+
+
+OPENING_SCHEMA = _obj(
+    {
+        "line": STR,
+        "type": {"type": "STRING", "enum": ["question", "claim", "named_concept", "story_opener", "other"]},
+        "based_on": _arr(INT),
+        "uses": _arr({"type": "STRING", "enum": ["subject", "comments"]}),
+        "why": STR,
+    }
+)
+OPENING_FIELDS = (
+    "For each opening give: line, the words; type, which kind of opening it is; based_on, the numbers of the "
+    "evidence items it rests on (at least one); uses, 'subject' if it is about their strongest subject and "
+    "'comments' if it answers what their comments say most; why, one plain sentence saying what in their own "
+    "account it builds on, with no numbers."
+)
+
+
+def feedback_rules(rejected) -> str:
+    """What the creator turned down before, as standing rules for every later suggestion."""
+    if not rejected:
+        return ""
+    lines = [
+        f"- {r['what']}: {r['line']!r}" + (f", because: {r['reason']!r}" if r.get("reason") else "") for r in rejected
+    ]
+    return (
+        "\nThey turned these down before. Treat their reasons as standing rules: do not make the same miss "
+        "again, and never suggest these lines again.\n" + "\n".join(lines)
+    )
+
+
+def _replacing_rules(hooks: dict) -> str:
+    rules = []
+    if hooks.get("lead_type"):
+        rules.append(
+            f"{hooks['lead_name'].capitalize()} works best for them; prefer that kind unless their reason "
+            "for turning the last one down says otherwise."
+        )
+    subjects = hooks.get("subjects") or []
+    if subjects:
+        rules.append(f"Where it fits, make it about {subjects[0]['label']!r}, their strongest subject, in their words.")
+    theme = hooks.get("top_theme")
+    if theme:
+        rules.append(f"Their comments say this most: {theme['label']!r}; an opening that answers it is welcome.")
+    return " ".join(rules) + " "

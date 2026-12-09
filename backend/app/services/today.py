@@ -17,19 +17,23 @@ Replaced once a day (or on request) and stored on the creator.
 
 from __future__ import annotations
 
+import re
 import statistics
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.fingerprint import same_video
 from app.integrations.model_client import ModelClient, logged_call
-from app.models import Creator, IgAccount, Post, TagSet
+from app.models import CommentTheme, Creator, IgAccount, Post, TagSet
 
 VERSIONS = 5  # openings, so trial reels, per recommendation
 MAX_CLIPS = 8  # footage offered to the model to choose from
 MAX_EVIDENCE = 12
-REMEMBER = 6  # recent picks to steer away from, so each day brings something new
+REMEMBER = 6
+MAX_POSTINGS = 3  # footage already up this many times is not offered again
+LENGTH_MATCH_S = 0.5  # recent picks to steer away from, so each day brings something new
 STYLES = ("classic", "label", "shade")
 STYLE_NAMES = {
     "classic": "Bold white words with a dark outline",
@@ -42,11 +46,22 @@ def _plain(text: str | None) -> str:
     return " ".join("".join(c.lower() if c.isalnum() else " " for c in text or "").split())
 
 
+def _same_footage(a: Post, b: Post) -> bool:
+    """Two posts of the same clip: the frames match, or, where we have no frames, the length does."""
+    if a.fingerprint and b.fingerprint:
+        return same_video(a.fingerprint, b.fingerprint)
+    return bool(a.duration_s and b.duration_s and abs(a.duration_s - b.duration_s) <= LENGTH_MATCH_S)
+
+
 def clips(session: Session, creator: Creator) -> list[dict]:
     """The creator's own reels we watched and could reuse as footage, best first.
 
-    Ranked by views against the creator's usual reel. Talking-to-camera reels go last: new words
-    over someone speaking fight with what they say."""
+    Instagram is less likely to recommend footage that is already on Instagram, and an account that
+    keeps reposting can stop being recommended. So every clip carries how often it has been posted
+    (trial versions included), footage posted MAX_POSTINGS times or more is never offered, and
+    footage posted once comes before footage that has been reused. Within that, talking-to-camera
+    reels go last (new words over someone speaking fight with what they say), then the best results.
+    """
     from app.services.nextup import _reels
 
     reels = _reels(session, creator)
@@ -54,26 +69,31 @@ def clips(session: Session, creator: Creator) -> list[dict]:
         return []
     usual = statistics.median(r["views"] for r in reels) or 1
     acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    every = list(session.scalars(select(Post).where(Post.ig_account_id.in_(acct_ids))))
     watched = set(
         session.scalars(
-            select(TagSet.post_id).where(
-                TagSet.source == "video",
-                TagSet.post_id.in_(select(Post.id).where(Post.ig_account_id.in_(acct_ids), Post.variant_id.is_(None))),
-            )
+            select(TagSet.post_id).where(TagSet.source == "video", TagSet.post_id.in_([p.id for p in every]))
         )
     )
     # The same footage posted more than once counts once, under its best result.
-    best: dict[object, dict] = {}
-    for r in reels:
+    groups: list[list[dict]] = []
+    for r in sorted(reels, key=lambda r: r["views"], reverse=True):
         post = r["post"]
         if post.id not in watched or post.variant_id is not None:
             continue
-        key = round(post.duration_s, 1) if post.duration_s else post.id
-        if key not in best or r["views"] > best[key]["views"]:
-            best[key] = r
+        for g in groups:
+            if _same_footage(g[0]["post"], post):
+                g.append(r)
+                break
+        else:
+            groups.append([r])
     out = []
-    for r in best.values():
+    for g in groups:
+        r = g[0]
         post, tags = r["post"], r["tags"]
+        postings = sum(_same_footage(post, p) or p.id == post.id for p in every)
+        if postings >= MAX_POSTINGS:
+            continue
         out.append(
             {
                 "post_id": str(post.id),
@@ -90,16 +110,298 @@ def clips(session: Session, creator: Creator) -> list[dict]:
                 "thumbnail_url": post.thumbnail_url,
                 "published_at": post.published_at.isoformat(),
                 "seconds": round(post.duration_s) if post.duration_s else None,
+                "times_posted": postings,
             }
         )
-    out.sort(key=lambda c: (c["format"] == "talking_to_camera", -c["times_usual"]))
+    out.sort(key=lambda c: (c["times_posted"] > 1, c["format"] == "talking_to_camera", -c["times_usual"]))
     return out[:MAX_CLIPS]
+
+
+# Numbers in a caption: "20-45 minutes", "4cm", "four years". A number she never wrote is a detail
+# we would be inventing about her life, so it becomes a gap for her to fill.
+_UNITS = r"(?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|yrs?|times|cm|mm|m|km|kg|g|lbs?|ml|l|%|k)"
+_WORDS = (
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|"
+    r"hundred|a few|several)"
+)
+_NUMBER = re.compile(
+    rf"\b(?:\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*{_UNITS}?|{_WORDS}(?:\s*(?:-|–|to)\s*{_WORDS})?\s+{_UNITS})(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[–—]", "-", text.lower())).replace(" to ", "-").replace(" - ", "-")
+
+
+def guard_numbers(caption: str, own: list[str]) -> tuple[str, list[str]]:
+    """Replace numbers she has never written with a gap. Returns the caption and what was replaced."""
+    corpus = _norm(" ".join(own))
+    replaced: list[str] = []
+
+    def swap(m: re.Match) -> str:
+        found = m.group(0)
+        if re.search(rf"(?<![\w]){re.escape(_norm(found).strip())}(?![\w])", corpus):
+            return found
+        replaced.append(found)
+        unit = re.search(rf"(\s*)({_UNITS})$", found, re.IGNORECASE)
+        return "[how many]" + (unit.group(1) + unit.group(2) if unit else "")
+
+    out = _NUMBER.sub(swap, caption)
+    return out, replaced
+
+
+CLIP_FIELDS = ("shows", "about", "format", "sound", "times_usual", "first_line", "times_posted")
+HOOK_NAMES = {
+    "question": "a question",
+    "claim": "a bold claim",
+    "named_concept": "a named idea",
+    "story_opener": "a story opener (the start of something that happened to them)",
+    "other": "something else",
+}
+MIN_TYPE_REELS = 4  # reels a hook type needs before its results count
+CLEAR_WIN = 1.2  # its usual reel must beat every other type's by this much
+
+
+def hook_results(session: Session, creator: Creator) -> list[dict]:
+    """How each kind of opening has done for this creator: the usual (median) views, best first."""
+    from app.services.nextup import _reels
+
+    by_type: dict[str, list[int]] = {}
+    for r in _reels(session, creator):
+        kind = r["tags"].get("hook_type")
+        if kind in HOOK_NAMES and kind != "other":
+            by_type.setdefault(kind, []).append(r["views"])
+    rows = [
+        {"type": k, "reels": len(v), "usual_views": int(statistics.median(v))}
+        for k, v in by_type.items()
+        if len(v) >= MIN_TYPE_REELS
+    ]
+    return sorted(rows, key=lambda r: r["usual_views"], reverse=True)
+
+
+def opening_plan(session: Session, creator: Creator) -> dict:
+    """What the openings should lean on: the kind of opening that wins for this creator (if one
+    clearly does), the subjects that travel furthest, and what their comments say most."""
+    results = hook_results(session, creator)
+    lead = None
+    if len(results) >= 2 and results[0]["usual_views"] >= CLEAR_WIN * results[1]["usual_views"]:
+        lead = results[0]["type"]
+    subjects = [
+        {"label": s["label"], "lift": s.get("lift")}
+        for s in ((creator.working or {}).get("subjects") or [])
+        if s.get("outcome") == "works"
+    ][:2]
+    theme = session.scalars(
+        select(CommentTheme).where(CommentTheme.creator_id == creator.id).order_by(CommentTheme.comment_count.desc())
+    ).first()
+    return {
+        "lead_type": lead,
+        "lead_name": HOOK_NAMES[lead] if lead else None,
+        "results": [{**r, "name": HOOK_NAMES[r["type"]]} for r in results],
+        "subjects": subjects,
+        "top_theme": (
+            {
+                "kind": theme.kind,
+                "label": theme.label,
+                "comments": theme.comment_count,
+                "examples": (theme.examples or [])[:3],
+            }
+            if theme
+            else None
+        ),
+    }
+
+
+def _hook_line(plan: dict) -> str | None:
+    """The hook results in our words and with our numbers, for the reasons under the card."""
+    res = plan["results"]
+    if not plan["lead_type"] or len(res) < 2:
+        return None
+    lead, rest = res[0], res[1:3]
+    others = " and ".join(f"{r['usual_views']:,} for {LABEL_PLURAL[r['type']]}" for r in rest)
+    return f"Your {LABEL_PLURAL[lead['type']]} get a usual {lead['usual_views']:,} views, against {others}."
+
+
+LABEL_PLURAL = {
+    "question": "question openings",
+    "claim": "bold-claim openings",
+    "named_concept": "named-idea openings",
+    "story_opener": "story openings",
+}
+
+
+def _own_captions(session: Session, creator: Creator) -> list[str]:
+    acct_ids = select(IgAccount.id).where(IgAccount.creator_id == creator.id).scalar_subquery()
+    return [c for c in session.scalars(select(Post.caption).where(Post.ig_account_id.in_(acct_ids))) if c]
 
 
 def _caption_examples(session: Session, creator: Creator) -> tuple[list[str], int]:
     from app.services.plans import _examples
 
     return _examples(session, creator)
+
+
+def _subject_proof(creator: Creator, label: str) -> dict | None:
+    for sub in (creator.working or {}).get("subjects") or []:
+        if sub.get("label") == label and sub.get("usual_views"):
+            return {
+                "kind": "subject",
+                "line": (
+                    f"Your reels about {label.lower()} get a usual {sub['usual_views']:,} views, about "
+                    f"{sub.get('lift', 1):g}x your usual ({sub.get('reels', 0)} reels)."
+                ),
+                "reels": sub.get("examples", [])[:4],
+                "comments": [],
+            }
+    return None
+
+
+def _theme_proof(theme: dict | None) -> dict | None:
+    if not theme:
+        return None
+    return {
+        "kind": "comments",
+        "line": f"Your comments say this most: {theme['label'].rstrip('.')} ({theme['comments']} comments).",
+        "reels": [],
+        "comments": theme.get("examples") or [],
+    }
+
+
+def _type_proof(plan: dict, kind: str | None) -> dict | None:
+    row = next((r for r in plan.get("results") or [] if r["type"] == kind), None)
+    if not row:
+        return None
+    best = plan["results"][0]
+    vs = "" if row is best else f" Your best kind, {LABEL_PLURAL[best['type']]}, get {best['usual_views']:,}."
+    return {
+        "kind": "hooks",
+        "line": f"Your {LABEL_PLURAL[kind]} get a usual {row['usual_views']:,} views ({row['reels']} reels).{vs}",
+        "reels": [],
+        "comments": [],
+    }
+
+
+def _opening(raw, evidence: list[dict], plan: dict, creator: Creator) -> dict | None:
+    """One opening with the evidence it rests on, in our words and numbers. None if it rests on nothing."""
+    if not isinstance(raw, dict):
+        return None
+    line = " ".join(str(raw.get("line") or raw.get("text") or "").split()).strip('"“”')[:90]
+    if not line:
+        return None
+    kind = raw.get("type") if raw.get("type") in HOOK_NAMES else None
+    proof = []
+    for i in raw.get("based_on") or []:
+        if isinstance(i, int) and 0 <= i < len(evidence):
+            e = evidence[i]
+            proof.append({"kind": e["kind"], "line": e["line"], "reels": e["reels"], "comments": e["comments"]})
+    uses = set(raw.get("uses") or [])
+    if "subject" in uses and plan.get("subjects"):
+        proof.append(_subject_proof(creator, plan["subjects"][0]["label"]))
+    if "comments" in uses:
+        proof.append(_theme_proof(plan.get("top_theme")))
+    proof = [p for p in proof if p]
+    seen, unique = set(), []
+    for p in proof:
+        if p["line"] not in seen:
+            seen.add(p["line"])
+            unique.append(p)
+    if not unique:
+        return None  # an opening we can't trace back to her own account is a guess
+    if type_line := _type_proof(plan, kind):
+        unique.insert(0, type_line)
+    return {
+        "line": line,
+        "type": kind,
+        "type_name": HOOK_NAMES.get(kind or "", "").split(" (")[0] or None,
+        "why": " ".join(str(raw.get("why") or "").split())[:240],
+        "evidence": unique[:4],
+    }
+
+
+def _openings(raws: list, evidence: list[dict], plan: dict, creator: Creator, taken: set[str]) -> list[dict]:
+    out: list[dict] = []
+    for raw in raws:
+        o = _opening(raw, evidence, plan, creator)
+        # A new test needs new words: an opening she has posted or turned down is not a variation.
+        if o and _plain(o["line"]) not in taken and _plain(o["line"]) not in {_plain(x["line"]) for x in out}:
+            out.append(o)
+    return out
+
+
+# ---- what she turned down ----
+
+FEEDBACK_KEEP = 60
+FEEDBACK_IN_PROMPT = 12
+WHAT = ("opening", "clip", "caption", "pick")
+
+
+def record_feedback(creator: Creator, what: str, line: str, reason: str, now: datetime | None = None) -> dict:
+    """Remember something she turned down and why, in her own words."""
+    now = now or datetime.now(UTC)
+    item = {
+        "what": what if what in WHAT else "pick",
+        "line": " ".join(line.split())[:300],
+        "reason": " ".join(reason.split())[:300],
+        "day": now.date().isoformat(),
+    }
+    creator.today_feedback = ([*(creator.today_feedback or []), item])[-FEEDBACK_KEEP:]
+    return item
+
+
+def feedback_for_prompt(creator: Creator) -> list[dict]:
+    return [
+        {"what": f["what"], "line": f["line"], "reason": f["reason"]}
+        for f in (creator.today_feedback or [])[-FEEDBACK_IN_PROMPT:]
+        if f.get("reason") or f.get("line")
+    ]
+
+
+def replace_opening(
+    session: Session, creator: Creator, model: ModelClient, *, line: str, reason: str, current: list[str]
+) -> dict | None:
+    """She turned one opening down: remember why, and write one in its place that avoids the same miss."""
+    from app.services.nextup import gather
+
+    record_feedback(creator, "opening", line, reason)
+    evidence, weak, used = gather(session, creator)
+    evidence = evidence[:MAX_EVIDENCE]
+    plan = opening_plan(session, creator)
+    clip = (creator.today or {}).get("clip") or {}
+    found, _ = logged_call(
+        session,
+        model,
+        "today",
+        {"creator_id": str(creator.id), "replace": True},
+        "today_opening",
+        creator_id=creator.id,
+        clip={k: clip.get(k) for k in ("shows", "about", "format")},
+        evidence=[{"kind": e["kind"], "line": e["line"], "detail": e["detail"]} for e in evidence],
+        hooks=plan,
+        voice=(creator.working or {}).get("voice") or {},
+        keep=[c for c in current if c != line],
+        rejected=feedback_for_prompt(creator),
+        n=3,
+    )
+    taken = {_plain(h) for h in used + current} | {
+        _plain(f["line"]) for f in creator.today_feedback or [] if f.get("line")
+    }
+    options = _openings(found or [], evidence, plan, creator, taken)
+    if not options:
+        session.flush()
+        return None
+    new = options[0]
+    today = dict(creator.today or {})
+    if line in (today.get("openings") or []):
+        i = today["openings"].index(line)
+        today["openings"] = [*today["openings"][:i], new["line"], *today["openings"][i + 1 :]]
+        details = list(today.get("opening_details") or [])
+        if i < len(details):
+            details[i] = new
+        today["opening_details"] = details
+        creator.today = today
+    session.flush()
+    return new
 
 
 def pick(session: Session, creator: Creator, model: ModelClient, now: datetime | None = None) -> dict | None:
@@ -119,6 +421,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
     fresh = [c for c in footage if c["post_id"] not in recent_clips] or footage
     examples, usual_length = _caption_examples(session, creator)
     about = creator.onboarding or {}
+    plan = opening_plan(session, creator)
     found, _ = logged_call(
         session,
         model,
@@ -126,9 +429,11 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         {"creator_id": str(creator.id), "clips": len(fresh), "evidence": len(evidence)},
         "today_pick",
         creator_id=creator.id,
-        clips=[{k: c[k] for k in ("shows", "about", "format", "sound", "times_usual", "first_line")} for c in fresh],
+        clips=[{k: c[k] for k in CLIP_FIELDS} for c in fresh],
+        hooks=plan,
         evidence=[{"kind": e["kind"], "line": e["line"], "detail": e["detail"]} for e in evidence],
         avoid=weak + recent_lines,
+        rejected=feedback_for_prompt(creator),
         voice=(creator.working or {}).get("voice") or {},
         examples=examples,
         usual_length=usual_length,
@@ -143,16 +448,13 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         idx = 0
     clip = fresh[idx]
 
-    taken = {_plain(h) for h in used}
-    openings: list[str] = []
-    for line in found.get("openings") or []:
-        line = " ".join(str(line).split()).strip('"“”')[:90]
-        # A new test needs new words: an opening she has already posted is not a variation.
-        if line and _plain(line) not in taken and _plain(line) not in {_plain(o) for o in openings}:
-            openings.append(line)
-    caption = (found.get("caption") or "").strip()
+    taken = {_plain(h) for h in used} | {_plain(f["line"]) for f in creator.today_feedback or [] if f.get("line")}
+    details = _openings(found.get("openings") or [], evidence, plan, creator, taken)
+    openings = [d["line"] for d in details]
+    caption, _ = guard_numbers((found.get("caption") or "").strip(), _own_captions(session, creator))
     if len(openings) < 2 or not caption:
         return None
+    details = details[:VERSIONS]
     openings = openings[:VERSIONS]
 
     based = [i for i in found.get("based_on") or [] if isinstance(i, int) and 0 <= i < len(evidence)]
@@ -174,6 +476,8 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
             "comments": [],
         }
     ]
+    if hook := _hook_line(plan):
+        reasons.append({"kind": "hooks", "line": hook, "reels": [], "comments": []})
     for i in based:
         e = evidence[i]
         reasons.append({"kind": e["kind"], "line": e["line"], "reels": e["reels"], "comments": e["comments"]})
@@ -183,6 +487,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         "why": (found.get("why") or "").strip()[:600],
         "clip": clip,
         "openings": openings,
+        "opening_details": details,
         "style": style,
         "style_name": STYLE_NAMES[style],
         "style_why": (found.get("style_why") or "").strip()[:240],
@@ -204,9 +509,23 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
 
 def public(today: dict | None) -> dict | None:
     """What the app shows: the stored pick without its history."""
-    if not today:
+    if not today or not today.get("headline"):
         return None
     return {k: v for k, v in today.items() if k != "history"}
+
+
+def claim_refresh(creator: Creator, now: datetime | None = None) -> bool:
+    """True once a day per creator while today's pick is missing: the caller should queue one.
+
+    Marks the attempt, so a creator without enough watched reels costs one model call a day at
+    most, however often they open Home."""
+    now = now or datetime.now(UTC)
+    day = now.date().isoformat()
+    today = creator.today or {}
+    if not is_stale(today, now) or today.get("tried_day") == day:
+        return False
+    creator.today = {**today, "tried_day": day}
+    return True
 
 
 def is_stale(today: dict | None, now: datetime | None = None) -> bool:

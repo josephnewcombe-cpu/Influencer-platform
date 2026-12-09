@@ -1884,7 +1884,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
-      {t && <TodayCard key={t.made_at} t={t} onAnother={() => api<{ today: Today }>('/me/today', { method: 'POST' }).then(today.reload)} />}
+      {t && <TodayCard key={t.made_at} t={t} onAnother={(reason) => api<{ today: Today }>('/me/today', { method: 'POST', body: reason ? { reason } : {} }).then(today.reload)} />}
       {week.data && (underway || week.data.goal) && <WeekCard week={week.data} goalOnly={!underway} />}
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
