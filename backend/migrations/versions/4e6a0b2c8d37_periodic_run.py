@@ -1,4 +1,5 @@
-"""once-a-day and once-a-week jobs: a row per run, so a missed minute never skips one
+"""once-a-day and once-a-week jobs: a row per run, so a missed minute never skips one;
+and what a creator turned down in "try this today", with her reasons
 
 Revision ID: 4e6a0b2c8d37
 Revises: 3d5f9a1b7c26
@@ -7,6 +8,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 
 revision: str = '4e6a0b2c8d37'
@@ -23,7 +25,9 @@ def upgrade() -> None:
         sa.Column('queued_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.PrimaryKeyConstraint('name', 'period'),
     )
+    op.add_column('creator', sa.Column('today_feedback', postgresql.JSONB(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column('creator', 'today_feedback')
     op.drop_table('periodic_run')

@@ -33,7 +33,7 @@ PROMPT_VERSIONS = {
     "group_topics": "topics-v1",
     "voice_profile": "voice-v1",
     "content_plan": "plan-v2",
-    "today": "today-v1",
+    "today": "today-v2",
 }
 
 
@@ -98,8 +98,9 @@ class ModelClient(Protocol):
     ) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
     def today_pick(
-        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n
+        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
     ) -> ModelResult: ...
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n) -> ModelResult: ...
 
 
 def input_fingerprint(purpose: str, *parts) -> str:
@@ -344,7 +345,18 @@ class FakeModelClient:
             ]
         )
 
-    def today_pick(self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n):
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n):
+        why = rejected[-1]["reason"] if rejected else ""
+        return self._r(
+            [
+                {"line": f"Another way in, take {i + 1}", "type": "story_opener", "based_on": [0], "why": why}
+                for i in range(n)
+            ]
+        )
+
+    def today_pick(
+        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
+    ):
         about = (clips[0].get("about") or "this clip")[:40]
         starts = ["Nobody tells you", "The moment I knew", "If this is you", "What I wish I knew about", "Be honest:"]
         return self._r(
@@ -353,7 +365,16 @@ class FakeModelClient:
                 "based_on": [0, len(evidence) - 1],
                 "headline": f"Put new words on your {about.lower()} clip and test {n} openings",
                 "why": "This clip already travelled, and your comments ask about the same thing.",
-                "openings": [f"{starts[i % len(starts)]} {about.lower()}" for i in range(n)],
+                "openings": [
+                    {
+                        "line": f"{starts[i % len(starts)]} {about.lower()}",
+                        "type": "story_opener" if i else "question",
+                        "based_on": [i % len(evidence)],
+                        "uses": ["comments"] if i == 0 else [],
+                        "why": "Rests on what your reels and comments show.",
+                    }
+                    for i in range(n)
+                ],
                 "style": style or "shade",
                 "style_why": "The clip is busy, so a dark panel keeps the words readable.",
                 "caption": f"{about}. [what happened next] Tell me if this is you.",

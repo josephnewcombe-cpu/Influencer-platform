@@ -93,7 +93,13 @@ def test_today_drops_openings_she_has_already_posted(session, fake_ig, cipher):
                 "based_on": [0],
                 "headline": "Try it",
                 "why": "Because.",
-                "openings": ["Opening 3", "A new line", "a new line!", "Another new one"],
+                "openings": [
+                    {"line": "Opening 3", "based_on": [0]},  # she posted this one already
+                    {"line": "A new line", "based_on": [0], "type": "question"},
+                    {"line": "a new line!", "based_on": [0]},  # the same words again
+                    {"line": "Rests on nothing", "based_on": [99]},  # no evidence: a guess, dropped
+                    {"line": "Another new one", "based_on": [1], "why": "From your best reel"},
+                ],
                 "style": "neon",
                 "caption": "Fresh caption",
             }
@@ -171,3 +177,106 @@ def test_a_creator_without_enough_reels_costs_one_attempt_a_day(session, fake_ig
     assert today.claim_refresh(creator, NOW + timedelta(hours=3)) is False
     assert today.public(creator.today) is None
     assert today.claim_refresh(creator, NOW + timedelta(days=1)) is True
+
+
+def test_openings_lean_on_the_kind_subject_and_comments_that_work_for_her(session, fake_ig, cipher):
+    creator, acct = _account(session, fake_ig, cipher)
+    kinds = ["story_opener"] * 5 + ["claim"] * 4 + ["question"] * 4
+    views = [1900, 2000, 1800, 2400, 1950] + [1400, 1300, 1450, 1350] + [1400, 1380, 1420, 1500]
+    for i, (k, v) in enumerate(zip(kinds, views, strict=True)):
+        post = _reel(session, acct, i, v, watched=True, shows=f"Moment {i}")
+        ts = session.scalar(select(TagSet).where(TagSet.post_id == post.id))
+        ts.tags = {**ts.tags, "hook_type": k}
+    creator.working = {
+        "subjects": [
+            {
+                "label": "Motherhood with undiagnosed ADHD",
+                "lift": 2.9,
+                "outcome": "works",
+                "usual_views": 5800,
+                "reels": 6,
+            },
+            {"label": "Sensory overload", "lift": 1.4, "outcome": "works", "usual_views": 2700, "reels": 4},
+            {"label": "Recipes", "lift": 0.5, "outcome": "avoid", "usual_views": 900, "reels": 4},
+        ]
+    }
+    session.add_all(
+        [
+            CommentTheme(
+                creator_id=creator.id, kind="relate", label="Neurodivergent alongside my child", comment_count=14
+            ),
+            CommentTheme(creator_id=creator.id, kind="relate", label="Loud noises", comment_count=4),
+        ]
+    )
+    session.flush()
+
+    plan = today.opening_plan(session, creator)
+    assert plan["lead_type"] == "story_opener"
+    assert [r["type"] for r in plan["results"]][0] == "story_opener"
+    assert [s["label"] for s in plan["subjects"]] == ["Motherhood with undiagnosed ADHD", "Sensory overload"]
+    assert plan["top_theme"]["label"] == "Neurodivergent alongside my child"
+
+    from app.integrations.gemini import opening_rules
+
+    rules = opening_rules(plan, 5)
+    assert "make 3 or 4 of the openings that kind" in rules and "Motherhood with undiagnosed ADHD" in rules
+    assert "Neurodivergent alongside my child" in rules
+
+    out = today.pick(session, creator, FakeModelClient(), now=NOW)
+    hooks = next(r for r in out["reasons"] if r["kind"] == "hooks")
+    assert hooks["line"].startswith("Your story openings get a usual 1,950 views")
+
+
+def test_with_no_clear_winner_each_opening_is_a_different_kind(session, fake_ig, cipher):
+    from app.integrations.gemini import opening_rules
+
+    creator, _ = _account(session, fake_ig, cipher)
+    plan = today.opening_plan(session, creator)
+    assert plan["lead_type"] is None and plan["top_theme"] is None
+    assert "each opening a different kind" in opening_rules(plan, 5)
+
+
+def test_each_opening_carries_its_own_evidence_and_turned_down_lines_never_return(session, fake_ig, cipher):
+    creator, acct = _account(session, fake_ig, cipher)
+    for i in range(8):
+        _reel(session, acct, i, 1000 * (i + 1), watched=True, shows=f"Moment {i}")
+    out = today.pick(session, creator, FakeModelClient(), now=NOW)
+    details = out["opening_details"]
+    assert [d["line"] for d in details] == out["openings"]
+    assert all(d["evidence"] for d in details)
+    assert all("views" in e["line"] or e["comments"] or e["reels"] for d in details for e in d["evidence"])
+
+    # She turns the first one down and says why.
+    gone = out["openings"][0]
+    new = today.replace_opening(
+        session, creator, FakeModelClient(), line=gone, reason="I'd never say it like that", current=out["openings"]
+    )
+    assert new["line"] != gone and new["evidence"] and creator.today["openings"][0] == new["line"]
+    assert creator.today_feedback[-1] == {
+        "what": "opening",
+        "line": gone,
+        "reason": "I'd never say it like that",
+        "day": creator.today_feedback[-1]["day"],
+    }
+
+    # Her reason reaches every later pick, and the line she turned down can't come back.
+    seen = {}
+
+    class Spy(FakeModelClient):
+        def today_pick(self, **kw):
+            seen.update(kw)
+            r = super().today_pick(**kw)
+            r.output["openings"][1]["line"] = gone
+            return r
+
+    again = today.pick(session, creator, Spy(), now=NOW + timedelta(days=1))
+    assert {"what": "opening", "line": gone, "reason": "I'd never say it like that"} in seen["rejected"]
+    assert gone not in again["openings"]
+
+
+def test_feedback_becomes_standing_rules_in_the_prompt():
+    from app.integrations.gemini import feedback_rules
+
+    rules = feedback_rules([{"what": "opening", "line": "Be honest:", "reason": "too clickbaity"}])
+    assert "standing rules" in rules and "'Be honest:', because: 'too clickbaity'" in rules
+    assert feedback_rules([]) == ""

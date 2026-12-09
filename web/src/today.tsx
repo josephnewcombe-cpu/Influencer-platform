@@ -22,17 +22,20 @@ export type TodayClip = {
   times_posted?: number
 }
 export type Style = 'classic' | 'label' | 'shade'
+export type Reason = { kind: string; line: string; reels: ProofReel[]; comments: string[] }
+export type OpeningDetail = { line: string; type: string | null; type_name: string | null; why: string; evidence: Reason[] }
 export type Today = {
   headline: string
   why: string
   clip: TodayClip
   openings: string[]
+  opening_details?: OpeningDetail[]
   style: Style
   style_name: string
   style_why: string
   caption: string
   versions: number
-  reasons: { kind: string; line: string; reels: ProofReel[]; comments: string[] }[]
+  reasons: Reason[]
   other_clips: TodayClip[]
   made_at: string
   day: string
@@ -46,6 +49,7 @@ export const STYLE_NAMES: Record<Style, string> = {
 }
 const REASON_LABEL: Record<string, string> = {
   clip: 'The clip',
+  hooks: 'How your openings do',
   winner: 'A reel that travelled',
   same_clip: 'Same clip, different words',
   comments: 'What your followers ask',
@@ -136,11 +140,53 @@ export function Evidence({ reasons }: { reasons: Today['reasons'] }) {
   )
 }
 
-// Top of Home: one thing to make today, with the reasons a tap away and the evidence a tap further.
-export function TodayCard({ t, onAnother }: { t: Today; onAnother: () => Promise<unknown> }) {
+const NOT_FOR_ME = ['Not true for me', 'Not how I talk', 'Wrong subject', 'Too clickbaity', 'Done this before']
+
+// Saying why something doesn't fit. Her words are kept and every later suggestion is told to avoid the same miss.
+function TurnDown({ label, busyLabel, onSend, dark = false }: { label: string; busyLabel: string; onSend: (reason: string) => Promise<unknown>; dark?: boolean }) {
+  const [chips, setChips] = useState<string[]>([])
+  const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const reason = [...chips, note.trim()].filter(Boolean).join('. ')
+  return (
+    <div className={`turn-down ${dark ? 'is-dark' : ''}`}>
+      <span className="today-step-label">Why doesn’t it fit?</span>
+      <div className="today-nudges">
+        {NOT_FOR_ME.map((c) => (
+          <button key={c} type="button" className={`btn-pill-sm ${chips.includes(c) ? 'is-selected' : ''}`} onClick={() => setChips(chips.includes(c) ? chips.filter((x) => x !== c) : [...chips, c])}>
+            {c}
+          </button>
+        ))}
+      </div>
+      <input className="today-input" placeholder="In your own words (optional)" value={note} maxLength={250} onChange={(e) => setNote(e.target.value)} aria-label="Why it doesn't fit" />
+      <button
+        type="button"
+        className="btn-pill-sm"
+        disabled={busy || reason.length < 2}
+        onClick={() => {
+          setBusy(true)
+          setError(null)
+          onSend(reason)
+            .catch((e) => setError(e.message))
+            .finally(() => setBusy(false))
+        }}
+      >
+        {busy ? busyLabel : label}
+      </button>
+      {error && <p className="today-error">{error}</p>}
+      <span className="today-step-note">We remember this, so we don’t suggest the same kind of thing again.</span>
+    </div>
+  )
+}
+
+// Top of Home: one thing to make today, with the reasons a tap away and the evidence a tap further.
+export function TodayCard({ t, onAnother }: { t: Today; onAnother: (reason?: string) => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [why, setWhy] = useState(false)
   const clip = t.clip
+  const first = t.opening_details?.[0]
   const fresh = t.day === new Date().toISOString().slice(0, 10)
   return (
     <section className="today-card" aria-label="Try this today">
@@ -180,7 +226,8 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: () => Promise
         <li>
           <span className="today-step-label">Words on screen</span>
           <span className="today-step-value">“{t.openings[0]}”</span>
-          {t.openings.length > 1 && <span className="today-step-note">plus {t.openings.length - 1} other openings to test against it</span>}
+          {first?.type_name && <span className="today-step-note">{first.type_name[0].toUpperCase() + first.type_name.slice(1)}{first.why ? `. ${first.why}` : ''}</span>}
+          {t.openings.length > 1 && <span className="today-step-note">plus {t.openings.length - 1} other openings to test against it, each with its own evidence</span>}
         </li>
         <li>
           <span className="today-step-label">Overlay</span>
@@ -222,20 +269,29 @@ export function TodayCard({ t, onAnother }: { t: Today; onAnother: () => Promise
         </details>
       </details>
 
-      <button
-        type="button"
-        className="today-another"
-        disabled={busy}
-        onClick={() => {
-          setBusy(true)
-          setError(null)
-          onAnother()
-            .catch((e) => setError(e.message))
-            .finally(() => setBusy(false))
-        }}
-      >
-        {busy ? 'Finding another. About 20 seconds…' : 'Suggest something else'}
-      </button>
+      {why ? (
+        <TurnDown dark label="Suggest something else" busyLabel="Finding another. About 20 seconds…" onSend={(reason) => onAnother(reason)} />
+      ) : (
+        <div style={{ display: 'flex', gap: 16 }}>
+          <button type="button" className="today-another" onClick={() => setWhy(true)}>
+            Not right for me
+          </button>
+          <button
+            type="button"
+            className="today-another"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              setError(null)
+              onAnother()
+                .catch((e) => setError(e.message))
+                .finally(() => setBusy(false))
+            }}
+          >
+            {busy ? 'Finding another. About 20 seconds…' : 'Just show me another'}
+          </button>
+        </div>
+      )}
       {error && <p className="today-error">{error}</p>}
     </section>
   )
@@ -296,12 +352,15 @@ export function TodayPage() {
   const [d, setD] = useState<Draft | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [details, setDetails] = useState<Record<string, OpeningDetail>>({})
+  const [rejecting, setRejecting] = useState<number | null>(null)
 
   useEffect(() => {
     api<{ today: Today | null }>('/me/today').then(
       (r) => {
         setT(r.today)
         if (!r.today) return
+        setDetails(Object.fromEntries((r.today.opening_details ?? []).map((o) => [o.line, o])))
         const saved = localStorage.getItem(`ctp.today.${r.today.made_at}`)
         setD(saved ? (JSON.parse(saved) as Draft) : { post_id: r.today.clip.post_id, openings: r.today.openings, style: r.today.style, caption: r.today.caption })
       },
@@ -430,9 +489,23 @@ export function TodayPage() {
                     onChange={(e) => set({ openings: openings.map((x, j) => (j === i ? e.target.value : x)) })}
                   />
                 </div>
+                {details[o] ? (
+                  <details className="opening-why">
+                    <summary>
+                      {details[o].type_name ? details[o].type_name[0].toUpperCase() + details[o].type_name!.slice(1) : 'Why this one'} · why this one
+                    </summary>
+                    {details[o].why && <p className="finding-text">{details[o].why}</p>}
+                    <Evidence reasons={details[o].evidence} />
+                  </details>
+                ) : (
+                  o.trim() && <span className="opening-own">Your own words</span>
+                )}
                 <div className="today-opening-actions">
                   <button type="button" className="link-quiet" onClick={() => setOpen(open === i ? null : i)}>
                     {open === i ? 'Close' : 'Reword with AI'}
+                  </button>
+                  <button type="button" className="link-quiet" onClick={() => setRejecting(rejecting === i ? null : i)}>
+                    {rejecting === i ? 'Keep it' : 'Doesn’t fit'}
                   </button>
                   {openings.length > 2 && (
                     <button type="button" className="link-quiet" onClick={() => set({ openings: openings.filter((_, j) => j !== i) })}>
@@ -440,6 +513,21 @@ export function TodayPage() {
                     </button>
                   )}
                 </div>
+                {rejecting === i && (
+                  <div className="today-options">
+                    <TurnDown
+                      label="Replace it"
+                      busyLabel="Writing another…"
+                      onSend={(reason) =>
+                        api<{ opening: OpeningDetail }>('/me/today/openings/replace', { body: { line: o, reason, current: openings } }).then((r) => {
+                          setDetails((x) => ({ ...x, [r.opening.line]: r.opening }))
+                          set({ openings: openings.map((x, j) => (j === i ? r.opening.line : x)) })
+                          setRejecting(null)
+                        })
+                      }
+                    />
+                  </div>
+                )}
                 {open === i && <Options kind="hook" current={o} about={t.headline} onPick={(s) => set({ openings: openings.map((x, j) => (j === i ? s.slice(0, 90) : x)) })} />}
               </div>
             ))}

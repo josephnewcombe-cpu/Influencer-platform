@@ -2028,3 +2028,14 @@ button.wait-item, a.wait-item { cursor: pointer; }
 .tab svg { width: 22px; height: 22px; }
 .tab.is-on { color: var(--ink); font-weight: 600; }
 body:has(.tab-bar) .jshell { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+.turn-down { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: var(--bg-page); }
+.turn-down.is-dark { background: rgba(255, 255, 255, 0.06); }
+.turn-down.is-dark .btn-pill-sm { background: transparent; color: #fff; border-color: var(--tile-border); }
+.turn-down.is-dark .btn-pill-sm.is-selected { background: #dcff9a; color: #111; }
+.turn-down.is-dark .today-input { background: rgba(255, 255, 255, 0.08); color: #fff; border-color: var(--tile-border); }
+.turn-down .btn-pill-sm { margin-top: 0; align-self: flex-start; }
+.opening-why { margin: 6px 0 0 36px; }
+.opening-why summary { font-size: 13px; line-height: 18px; color: var(--tag-test-ink); cursor: pointer; list-style: none; text-decoration: underline; }
+.opening-why summary::-webkit-details-marker { display: none; }
+.opening-why .today-reason { background: var(--bg-page); }
+.opening-own { display: block; margin: 6px 0 0 36px; font-size: 13px; color: var(--muted); }
