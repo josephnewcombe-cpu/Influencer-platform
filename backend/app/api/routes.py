@@ -511,6 +511,8 @@ def my_today(creator: Creator = Depends(current_creator), session: Session = Dep
     if today.claim_refresh(creator):
         session.commit()
         jobs.defer("today_pick", creator_id=str(creator.id))
+    if today.mark_seen(creator):
+        session.commit()
     out = today.public(creator.today)
     if out and not out.get("summary"):  # picked before the one-line summary existed
         out["summary"] = today.summary(today.opening_plan(session, creator), out["clip"])
@@ -552,6 +554,7 @@ def redo_today(
 ):
     """A different recommendation now, steering away from the last few. With a reason, that reason
     is remembered and every later pick is told to avoid the same miss."""
+    today.mark_seen(creator)  # she is asking for another, so she has seen this one
     if body and body.reason and creator.today and creator.today.get("headline"):
         today.record_feedback(creator, "pick", creator.today["headline"], body.reason)
     try:

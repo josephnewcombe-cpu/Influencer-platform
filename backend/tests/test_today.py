@@ -74,7 +74,8 @@ def test_today_offers_only_footage_we_watched_and_shows_our_own_numbers(session,
     assert creator.today["day"] == NOW.date().isoformat() and "history" not in today.public(creator.today)
     assert not today.is_stale(creator.today, NOW) and today.is_stale(creator.today, NOW + timedelta(days=1))
 
-    # The next day steers away from yesterday's clip.
+    # The next day steers away from yesterday's clip, once she has seen it.
+    today.mark_seen(creator)
     nxt = today.pick(session, creator, FakeModelClient(), now=NOW + timedelta(days=1))
     assert nxt["clip"]["post_id"] != str(best.id) and len(creator.today["history"]) == 2
 
@@ -367,3 +368,46 @@ def test_the_one_line_reason_uses_only_our_numbers():
     assert "1.8x" in today.summary(plan, {"times_usual": 1.0})
     plan["subjects"] = []
     assert not any(ch.isdigit() for ch in today.summary(plan, {"times_usual": 1.0}).replace(str(today.VERSIONS), ""))
+
+
+def test_spans_ordinals_and_spelled_out_lengths_she_never_wrote_become_gaps():
+    own = ["The first year was the hardest", "We tried for a month"]
+    out, replaced = today.guard_numbers(
+        "I spent a year blaming myself. The first year was hard. "
+        "In the second year he woke if I moved four centimetres.",
+        own,
+    )
+    assert "I spent [how long] blaming myself" in out
+    assert "The first year was hard" in out  # she wrote it, so it stays
+    assert "the [which] year" in out.lower() and "[how many] centimetres" in out
+    assert replaced and "a month" not in " ".join(replaced)
+    assert today.guard_numbers("We tried for a month and it worked", own)[1] == []
+
+
+def test_a_rebuild_she_never_saw_does_not_count_against_its_clip(session, fake_ig, cipher):
+    creator, acct = _account(session, fake_ig, cipher)
+    for i in range(1, 9):
+        _reel(session, acct, i, 1000 * (10 - i), watched=True, shows=f"Moment {i}")
+    first = today.pick(session, creator, FakeModelClient(), now=NOW)
+    # Rebuilt the same morning before she opened the app: same clip again, one history entry.
+    again = today.pick(session, creator, FakeModelClient(), now=NOW)
+    assert again["clip"]["post_id"] == first["clip"]["post_id"] and len(creator.today["history"]) == 1
+    # Once she has seen it, the next pick steers away from it.
+    assert today.mark_seen(creator) and not today.mark_seen(creator)
+    nxt = today.pick(session, creator, FakeModelClient(), now=NOW)
+    assert nxt["clip"]["post_id"] != first["clip"]["post_id"] and len(creator.today["history"]) == 2
+
+
+def test_an_opening_whose_reason_was_all_claims_explains_itself_from_the_evidence():
+    ev = [
+        {
+            "kind": "comments",
+            "key": "t",
+            "line": "Viewers ask: how do you stay calm (11 comments).",
+            "reels": [],
+            "comments": [],
+        }
+    ]
+    raw = {"line": "Why do we blame ourselves?", "type": "question", "based_on": [0], "why": "This gets 3x more views."}
+    out = today._opening(raw, ev, {"results": [], "lead_type": None}, Creator(), [])
+    assert out["why"] == "Built on this from your account: Viewers ask: how do you stay calm (11 comments)."
