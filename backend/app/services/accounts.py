@@ -57,6 +57,7 @@ def _attach(
     acct.username = info.username
     acct.meta_user_id = info.meta_user_id or acct.meta_user_id
     acct.followers_count = info.followers_count
+    acct.followers_read_at = datetime.now(UTC)
     acct.token_ciphertext = cipher.encrypt(token)
     acct.token_expires_at = expires
     acct.disconnected_at = None
@@ -168,6 +169,47 @@ def snapshot_from_insights(post: Post, age: SnapshotAge, ins, now: datetime) -> 
     )
 
 
+def _follower_day(session: Session, acct: IgAccount, day) -> FollowerDay:
+    r = session.scalar(select(FollowerDay).where(FollowerDay.ig_account_id == acct.id, FollowerDay.day == day))
+    if r is None:
+        r = FollowerDay(ig_account_id=acct.id, day=day)
+        session.add(r)
+        session.flush()
+    return r
+
+
+def record_follower_total(
+    session: Session, acct: IgAccount, ig: InstagramClient, token: str, now: datetime | None = None
+) -> bool:
+    """Read the account's follower total now and keep it as today's figure. False if Instagram
+    would not say, in which case the last total read stays and followers_read_at shows its age."""
+    now = now or datetime.now(UTC)
+    try:
+        total = ig.followers(token, acct.ig_user_id)
+    except Exception as exc:
+        log.warning("could not read the follower total for %s: %s", acct.id, exc)
+        return False
+    acct.followers_count = total
+    acct.followers_read_at = now
+    _follower_day(session, acct, now.date()).followers = total
+    session.flush()
+    return True
+
+
+def refresh_follower_total(
+    session: Session, acct: IgAccount, ig: InstagramClient, cipher: TokenCipher, now: datetime | None = None
+) -> bool:
+    """The hourly follower read: one call, nothing else."""
+    return record_follower_total(session, acct, ig, token_for(session, acct, ig, cipher, now), now)
+
+
+def refresh_followers(
+    session: Session, acct: IgAccount, ig: InstagramClient, cipher: TokenCipher, now: datetime | None = None
+) -> None:
+    """The follower total, the daily new-follower counts and the audience breakdown."""
+    record_followers(session, acct, ig, token_for(session, acct, ig, cipher, now), now)
+
+
 def record_followers(
     session: Session, acct: IgAccount, ig: InstagramClient, token: str, now: datetime | None = None
 ) -> None:
@@ -175,21 +217,9 @@ def record_followers(
     now = now or datetime.now(UTC)
 
     def row(day) -> FollowerDay:
-        r = session.scalar(select(FollowerDay).where(FollowerDay.ig_account_id == acct.id, FollowerDay.day == day))
-        if r is None:
-            r = FollowerDay(ig_account_id=acct.id, day=day)
-            session.add(r)
-            session.flush()
-        return r
+        return _follower_day(session, acct, day)
 
-    try:
-        info = ig.account(token)
-        if info.ig_user_id == acct.ig_user_id:
-            acct.followers_count = info.followers_count
-    except Exception:
-        log.warning("could not read the follower total for %s", acct.id)
-    if acct.followers_count is not None:
-        row(now.date()).followers = acct.followers_count
+    record_follower_total(session, acct, ig, token, now)
     try:
         for day, gained in ig.follower_gains(token, acct.ig_user_id):
             row(day).gained = gained
@@ -203,6 +233,62 @@ def record_followers(
     session.flush()
 
 
+def _ingest_reel(
+    session: Session,
+    acct: IgAccount,
+    ig: InstagramClient,
+    token: str,
+    item,
+    model: ModelClient | None,
+    resumed: bool,
+    now: datetime,
+) -> int:
+    """One reel's post, first numbers, comments and caption tags. 1 if the post is new."""
+    new = 0
+    post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))
+    known = post is not None
+    if post is None:
+        post = Post(
+            ig_account_id=acct.id,
+            ig_media_id=item.ig_media_id,
+            caption=item.caption,
+            permalink=item.permalink,
+            published_at=item.published_at,
+        )
+        session.add(post)
+        session.flush()
+        new += 1
+    if item.thumbnail_url:
+        post.thumbnail_url = item.thumbnail_url
+    if post.variant_id is None and item.shared_to_feed is not None:
+        # A reel we did not post ourselves: kept off the grid means it is (or was) a trial.
+        if post.is_trial and item.shared_to_feed and post.graduated_at is None:
+            post.graduated_at = now  # she has since shared it with everyone
+        elif not known or not post.is_trial:
+            post.is_trial = not item.shared_to_feed
+    has_numbers = session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id))
+    if not has_numbers:
+        session.add(snapshot_from_insights(post, SnapshotAge.BACKFILL, ig.insights(token, item.ig_media_id), now))
+    if not (resumed and known and has_numbers):
+        store_comments(session, post, ig.comments(token, item.ig_media_id, acct.username))
+    # Reels with a video link are tagged from the video itself, one at a time, by
+    # app.services.tagging; here only what has no video to watch is tagged, from its caption.
+    watchable = (item.media_url or "").startswith("http")
+    if model is not None and not watchable and not session.scalar(select(TagSet.id).where(TagSet.post_id == post.id)):
+        tags, call = logged_call(
+            session,
+            model,
+            "tag",
+            {"post_id": str(post.id)},
+            "tag_video",
+            creator_id=acct.creator_id,
+            video_path=item.media_url or item.ig_media_id,
+            caption=item.caption,
+        )
+        session.add(TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id))
+    return new
+
+
 def ingest_back_catalogue(
     session: Session,
     acct: IgAccount,
@@ -210,11 +296,15 @@ def ingest_back_catalogue(
     cipher: TokenCipher,
     model: ModelClient | None = None,
     now: datetime | None = None,
+    followers: bool = True,
 ) -> int:
-    """Pull the last reels, their metrics, comments and tags. Returns the number of new posts."""
+    """Pull the last reels, their metrics, comments and tags. Returns the number of new posts.
+
+    followers=False when the caller has already read (and committed) the follower numbers."""
     now = now or datetime.now(UTC)
     token = token_for(session, acct, ig, cipher, now)
-    record_followers(session, acct, ig, token, now)
+    if followers:
+        record_followers(session, acct, ig, token, now)
     new = 0
     started = time.monotonic()
     resumed = bool((acct.setup or {}).get("more"))  # carrying on a read that ran out of time
@@ -223,53 +313,15 @@ def ingest_back_catalogue(
         if time.monotonic() - started > INGEST_BUDGET_S:
             setup.mark(acct, now, more=True)  # the worker picks up where this run stopped
             break
-        post = session.scalar(select(Post).where(Post.ig_media_id == item.ig_media_id))
-        known = post is not None
-        if post is None:
-            post = Post(
-                ig_account_id=acct.id,
-                ig_media_id=item.ig_media_id,
-                caption=item.caption,
-                permalink=item.permalink,
-                published_at=item.published_at,
-            )
-            session.add(post)
-            session.flush()
-            new += 1
-        if item.thumbnail_url:
-            post.thumbnail_url = item.thumbnail_url
-        if post.variant_id is None and item.shared_to_feed is not None:
-            # A reel we did not post ourselves: kept off the grid means it is (or was) a trial.
-            if post.is_trial and item.shared_to_feed and post.graduated_at is None:
-                post.graduated_at = now  # she has since shared it with everyone
-            elif not known or not post.is_trial:
-                post.is_trial = not item.shared_to_feed
-        has_numbers = session.scalar(select(MetricSnapshot.id).where(MetricSnapshot.post_id == post.id))
-        if not has_numbers:
-            session.add(snapshot_from_insights(post, SnapshotAge.BACKFILL, ig.insights(token, item.ig_media_id), now))
-        if not (resumed and known and has_numbers):
-            store_comments(session, post, ig.comments(token, item.ig_media_id, acct.username))
-        # Reels with a video link are tagged from the video itself, one at a time, by
-        # app.services.tagging; here only what has no video to watch is tagged, from its caption.
-        watchable = (item.media_url or "").startswith("http")
-        if (
-            model is not None
-            and not watchable
-            and not session.scalar(select(TagSet.id).where(TagSet.post_id == post.id))
-        ):
-            tags, call = logged_call(
-                session,
-                model,
-                "tag",
-                {"post_id": str(post.id)},
-                "tag_video",
-                creator_id=acct.creator_id,
-                video_path=item.media_url or item.ig_media_id,
-                caption=item.caption,
-            )
-            session.add(
-                TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id)
-            )
+        # One reel Instagram will not read (its insights or comments refused) must not undo the
+        # whole refresh: it is logged, left as it was and tried again on the next refresh.
+        try:
+            with session.begin_nested():
+                new += _ingest_reel(session, acct, ig, token, item, model, resumed, now)
+        except TokenExpired:
+            raise
+        except Exception:
+            log.exception("could not read reel %s for %s", item.ig_media_id, acct.id)
     session.flush()
     return new
 

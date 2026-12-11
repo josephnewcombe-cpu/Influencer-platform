@@ -6,7 +6,9 @@ from app.worker.http import due_once
 
 
 def _names(at):
-    return sorted((t.name.rsplit(".", 1)[-1], p) for t, p in due_once(at.timestamp()))
+    # The several-times-a-day refreshes are covered in test_refresh.
+    out = ((t.name.rsplit(".", 1)[-1], p) for t, p in due_once(at.timestamp()))
+    return sorted(x for x in out if not x[0].startswith("refresh_"))
 
 
 def test_daily_and_weekly_jobs_are_due_from_their_time_not_only_in_that_minute():

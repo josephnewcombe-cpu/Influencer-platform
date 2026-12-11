@@ -25,7 +25,14 @@ from fastapi import FastAPI
 from procrastinate import exceptions
 
 from app.worker.app import app as worker
-from app.worker.app import collect_due, daily_today, publish_due, refresh_accounts, weekly_ideas
+from app.worker.app import (
+    collect_due,
+    daily_today,
+    publish_due,
+    refresh_accounts,
+    refresh_followers,
+    weekly_ideas,
+)
 
 logging.basicConfig(level=logging.INFO)  # so each job's start, end and result reach the service logs
 log = logging.getLogger(__name__)
@@ -46,12 +53,16 @@ app = FastAPI(title="Creator testing platform worker", lifespan=lifespan)
 # whenever that minute's tick goes missing, which Cloud Scheduler does now and then.
 DAILY = [(daily_today, 5 * 60)]  # minutes after midnight UTC
 WEEKLY = [(weekly_ideas, 5 * 60 + 30)]  # Mondays
+# Jobs that run several times a day, the same way: (job, every so many minutes, minutes into each
+# stretch). Each stretch of the day is its own period, so a missed tick only delays the job.
+EVERY = [(refresh_accounts, 6 * 60, 15), (refresh_followers, 60, 40)]
 
 CLAIM = """
 INSERT INTO periodic_run (name, period) VALUES (%(name)s, %(period)s)
 ON CONFLICT DO NOTHING RETURNING name
 """
 RELEASE = "DELETE FROM periodic_run WHERE name = %(name)s AND period = %(period)s"
+PRUNE = "DELETE FROM periodic_run WHERE queued_at < now() - interval '60 days'"
 
 
 def due_once(now: float) -> list[tuple[object, str]]:
@@ -59,6 +70,9 @@ def due_once(now: float) -> list[tuple[object, str]]:
     at = datetime.fromtimestamp(now, UTC)
     minute = at.hour * 60 + at.minute
     out = [(task, at.date().isoformat()) for task, start in DAILY if minute >= start]
+    for task, every, offset in EVERY:
+        if minute % every >= offset:
+            out.append((task, f"{at.date().isoformat()}/{minute // every}"))
     year, week, weekday = at.isocalendar()
     for task, start in WEEKLY:
         if weekday > 1 or minute >= start:
@@ -87,8 +101,6 @@ async def queue_periodic(now: float) -> list[str]:
     due = [publish_due]
     if int(now // 60) % 10 == 0:
         due.append(collect_due)
-    if int(now // 60) % 360 == 15:
-        due.append(refresh_accounts)
     for task in due:
         try:
             await task.defer_async(timestamp=int(now))
@@ -101,6 +113,11 @@ async def queue_periodic(now: float) -> list[str]:
                 queued.append(task.name)
         except Exception:
             log.exception("could not queue %s for %s", task.name, period)
+    if refresh_followers.name in queued:  # once an hour: the hourly claims would otherwise pile up
+        try:
+            await worker.connector.execute_query_async(PRUNE)
+        except Exception:
+            log.exception("could not prune periodic_run")
     return queued
 
 

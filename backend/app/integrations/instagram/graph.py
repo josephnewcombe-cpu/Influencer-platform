@@ -181,6 +181,14 @@ class GraphInstagramClient:
         err.pages = n
         raise err
 
+    def followers(self, token: str, ig_user_id: str) -> int:
+        """The account's follower total right now, read from the account itself. account() is no
+        good for this: it returns whichever account the login lists first, which need not be this one."""
+        data = self._call("GET", ig_user_id, token, fields="followers_count")
+        if data.get("followers_count") is None:
+            raise InstagramError(f"no follower total for {ig_user_id}", raw=data)
+        return int(data["followers_count"])
+
     def list_reels(self, token: str, ig_user_id: str, limit: int = 50) -> list[MediaItem]:
         out: list[MediaItem] = []
         fields = "id,caption,media_product_type,is_shared_to_feed,permalink,timestamp,media_url,thumbnail_url"
