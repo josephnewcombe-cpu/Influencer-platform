@@ -14,6 +14,7 @@ import {
   type TestT,
   type VerdictT,
 } from './api'
+import { MorningDeck, type Deck } from './deck'
 import { ExploreGrid, TabBar, TodayCard, TodayPage, type Today } from './today'
 
 // ---------- shared bits ----------
@@ -1837,6 +1838,10 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
   const setup = useLoad(() => api<Setup>('/me/setup'))
   const next = useLoad(() => api<NextReels>('/me/next'))
   const today = useLoad(() => api<{ today: Today | null }>('/me/today'))
+  const deck = useLoad(() => api<Deck>('/me/deck'))
+  const [deckNow, setDeckNow] = useState<Deck | null>(null)
+  const d = deckNow ?? deck.data
+  const hasDeck = !!d && d.cards.length + d.kept.length + d.passed > 0
   const setupBusy = setup.data?.status === 'working' || setup.data?.status === 'slow'
   useEffect(() => {
     if (!setupBusy) return
@@ -1884,7 +1889,11 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       </header>
 
       {setup.data && setup.data.status !== 'none' && setup.data.status !== 'ready' && <SetupCard s={setup.data} email={!!me.email} onRetry={setup.reload} />}
-      {t && <TodayCard key={t.made_at} t={t} onAnother={(reason) => api<{ today: Today }>('/me/today', { method: 'POST', body: reason ? { reason } : {} }).then(today.reload)} />}
+      {hasDeck ? (
+        <MorningDeck deck={d} today={t ?? null} onChange={setDeckNow} />
+      ) : (
+        t && <TodayCard key={t.made_at} t={t} onAnother={(reason) => api<{ today: Today }>('/me/today', { method: 'POST', body: reason ? { reason } : {} }).then(today.reload)} />
+      )}
       {week.data && underway && (t ? (
         <Link to={week.data.one_thing.to} className="next-line">
           <span>
@@ -1956,7 +1965,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
           </Link>
         </section>
       ))}
-      {next.data && next.data.ideas.length > 0 && (
+      {!hasDeck && next.data && next.data.ideas.length > 0 && (
         <NextCard
           key={next.data.seen_at}
           title={t ? 'Other ideas' : undefined}

@@ -486,7 +486,7 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.1)
         return self._result(out or [], usage)
 
-    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
+    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=(), rejected=(), liked=()):
         lines = [
             f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
             for i, e in enumerate(evidence)
@@ -511,6 +511,9 @@ class GeminiModelClient:
             f"What they want most right now: {goal}. Who they make reels for: {viewer or 'not said'}. "
             f"How the page comes across: {page or 'not known'}.\n"
             + ("Openings that fell flat, to steer away from this style: " + " | ".join(avoid) + "\n" if avoid else "")
+            + ("Ideas already suggested, never suggest these again: " + " | ".join(already) + "\n" if already else "")
+            + feedback_rules(rejected)
+            + taste_rules(liked)
             + "\nEvidence:\n"
             + "\n".join(lines)
         )
@@ -591,7 +594,21 @@ class GeminiModelClient:
         return self._result(hooks[:n], usage)
 
     def today_pick(
-        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
+        self,
+        *,
+        clips,
+        evidence,
+        avoid,
+        voice,
+        examples,
+        usual_length,
+        viewer,
+        goal,
+        style,
+        n,
+        hooks=None,
+        rejected=(),
+        liked=(),
     ):
         footage = [
             f"{i}: shows {c.get('shows') or 'unknown'}; about {c.get('about') or 'unknown'}; format "
@@ -651,6 +668,7 @@ class GeminiModelClient:
             + "\n".join(notes)
             + ("\nLines to steer away from (flat, or suggested recently): " + " | ".join(avoid) if avoid else "")
             + feedback_rules(rejected)
+            + taste_rules(liked)
             + "\n\nClips:\n"
             + "\n".join(footage)
             + "\n\nEvidence:\n"
@@ -672,7 +690,7 @@ class GeminiModelClient:
         out, usage = self._generate([{"text": prompt}], schema, temperature=0.7)
         return self._result(out or {}, usage)
 
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()):
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=(), liked=()):
         lines = [
             f"{i} [{e['kind']}] {e['line']}" + (f" ({e['detail']})" if e.get("detail") else "")
             for i, e in enumerate(evidence)
@@ -695,6 +713,7 @@ class GeminiModelClient:
             + "\n"
             + "\n".join(notes)
             + feedback_rules(rejected)
+            + taste_rules(liked)
             + "\n\nEvidence:\n"
             + "\n".join(lines)
             + "\n\nTheir captions (the only source for personal details):\n"
@@ -814,6 +833,20 @@ def feedback_rules(rejected) -> str:
     return (
         "\nThey turned these down before. Treat their reasons as standing rules: do not make the same miss "
         "again, and never suggest these lines again.\n" + "\n".join(lines)
+    )
+
+
+def taste_rules(liked) -> str:
+    """What the creator chose to make before: the creative direction they like, to lean towards."""
+    if not liked:
+        return ""
+    lines = []
+    for r in liked:
+        traits = ", ".join(f"{k}: {v}" for k, v in (r.get("traits") or {}).items() if v)
+        lines.append(f"- {r['what']}: {r['line']!r}" + (f" ({traits})" if traits else ""))
+    return (
+        "\nThey picked these as things they want to make. Lean towards what these have in common (the kind of "
+        "opening, the subject, the way of shooting), without repeating them.\n" + "\n".join(lines)
     )
 
 
