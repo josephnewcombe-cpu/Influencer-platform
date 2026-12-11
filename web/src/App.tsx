@@ -15,6 +15,7 @@ import {
   type VerdictT,
 } from './api'
 import { MorningDeck, type Deck } from './deck'
+import { AskCard, QuestionPage } from './questions'
 import { ExploreGrid, TabBar, TodayCard, TodayPage, type Today } from './today'
 
 // ---------- shared bits ----------
@@ -1904,6 +1905,7 @@ function Home({ me, reloadMe }: { me: Me; reloadMe: () => void }) {
       ) : (
         <WeekCard week={week.data} />
       ))}
+      <AskCard />
       <TrialNote me={me} />
       {wins.data?.slice(0, 1).map((w) => (
         <section key={w.id} className="jcard card-win" aria-label="Good news">
@@ -3865,6 +3867,7 @@ function Root() {
         <Route path="/concepts/:id" element={<ConceptPage />} />
         <Route path="/plans/:id" element={<PlanPage />} />
         <Route path="/today" element={<TodayPage />} />
+        <Route path="/questions/:id" element={<QuestionPage />} />
         <Route path="/briefs/:id" element={<BriefPage />} />
         <Route path="/tests/:id" element={<TestPage />} />
       </Routes>

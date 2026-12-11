@@ -42,6 +42,7 @@ from app.models import (
     PlaybookEntry,
     Post,
     PublishAttempt,
+    Question,
     Slot,
     SnapshotAge,
     TagSet,
@@ -65,6 +66,7 @@ from app.services import (
     planner,
     plans,
     publisher,
+    questions,
     remix,
     setup,
     similar,
@@ -937,6 +939,107 @@ def start_remix(body: RemixIn, creator: Creator = Depends(current_creator), sess
         token = accounts.token_for(session, acct, ig, get_cipher())
         test, variants = remix.start(session, creator, post, ig, token, get_storage(), get_model_client())
     except (remix.RemixError, builder.BuildError) as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    except InstagramError as exc:
+        session.rollback()
+        raise HTTPException(400, "Instagram didn't answer. Reconnect your account and try again.") from exc
+    session.commit()
+    for v in variants:
+        jobs.defer("render_variant", variant_id=str(v.id))
+    return _test_out(session, test)
+
+
+# --- Questions about her own reels -----------------------------------------------------------------
+
+
+class QuestionIn(BaseModel):
+    text: str = Field(min_length=6, max_length=300)
+
+
+class QuestionTestIn(BaseModel):
+    post_id: uuid.UUID
+
+
+def _question(session: Session, question_id: uuid.UUID, creator: Creator) -> Question:
+    q = session.get(Question, question_id)
+    if q is None or q.creator_id != creator.id:
+        raise HTTPException(404)
+    return q
+
+
+@router.get("/me/questions")
+def my_questions(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Questions she has asked, newest first, each with what it found, plus a few to start from."""
+    rows = session.scalars(
+        select(Question).where(Question.creator_id == creator.id).order_by(Question.created_at.desc()).limit(20)
+    )
+    return {
+        "questions": [
+            {
+                "id": str(q.id),
+                "text": q.text,
+                "status": q.status,
+                "result": (q.result or {}).get("line"),
+                "created_at": q.created_at,
+            }
+            for q in rows
+        ],
+        "examples": questions.EXAMPLES,
+    }
+
+
+@router.post("/me/questions", status_code=201)
+def ask_question(
+    body: QuestionIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    """Ask what works on her reels, in her own words. Answered from past reels straight away, with
+    the offer of a test that settles it where the app can change the thing asked about."""
+    try:
+        q = questions.ask(session, creator, body.text, get_model_client())
+    except questions.QuestionError as exc:
+        session.rollback()
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(502, "We couldn't read that question just now. Try again in a moment.") from exc
+    session.commit()
+    return questions.view(session, creator, q)
+
+
+@router.get("/me/questions/{question_id}")
+def get_question(
+    question_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    return questions.view(session, creator, _question(session, question_id, creator))
+
+
+@router.delete("/me/questions/{question_id}", status_code=204)
+def delete_question(
+    question_id: uuid.UUID, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)
+):
+    session.delete(_question(session, question_id, creator))
+    session.commit()
+
+
+@router.post("/me/questions/{question_id}/test", status_code=201)
+def test_question(
+    question_id: uuid.UUID,
+    body: QuestionTestIn,
+    creator: Creator = Depends(current_creator),
+    session: Session = Depends(get_session),
+):
+    """Settle the question with trial versions of one of her reels that differ only in the look asked about."""
+    q = _question(session, question_id, creator)
+    post = session.get(Post, body.post_id)
+    acct = session.get(IgAccount, post.ig_account_id) if post else None
+    if post is None or acct is None or acct.creator_id != creator.id:
+        raise HTTPException(404)
+    ig = get_instagram_client()
+    try:
+        token = accounts.token_for(session, acct, ig, get_cipher())
+        test, variants = questions.start_test(session, creator, q, post, ig, token, get_storage(), get_model_client())
+    except (questions.QuestionError, remix.RemixError, builder.BuildError) as exc:
         session.rollback()
         raise HTTPException(400, str(exc)) from exc
     except InstagramError as exc:

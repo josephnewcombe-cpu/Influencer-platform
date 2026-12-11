@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.domain import looks
 from app.domain import verdict as engine
 from app.domain.recipe import Recipe
 from app.integrations.model_client import ModelClient, logged_call
@@ -65,7 +66,14 @@ def _value(metric: LeadMetric, snap: MetricSnapshot | None, post: Post) -> tuple
 
 def element_labels(session: Session, variants: list[Variant]) -> dict[str, dict[str, str]]:
     """Plain descriptions of each element level, so findings read as words and not ids."""
-    labels: dict[str, dict[str, str]] = {"hook": {}, "opener": {}, "ending": {}, "clip": {}}
+    labels: dict[str, dict[str, str]] = {
+        "hook": {},
+        "opener": {},
+        "ending": {},
+        "clip": {},
+        "style": dict(looks.STYLE_LABELS),
+        "font": dict(looks.FONT_LABELS),
+    }
     takes: dict[str, int] = {}
     for v in variants:
         r = Recipe.model_validate(v.recipe)
@@ -249,6 +257,10 @@ def release_verdict(session: Session, verdict: Verdict, reviewer: str, explanati
         )  # fmt: skip
         if hypothesis:
             _score_hypothesis(hypothesis, test.id, -1)
+    # A test that was answering one of her questions now answers it.
+    from app.services import questions
+
+    questions.settle(session, test, verdict)
     session.flush()
     return verdict
 

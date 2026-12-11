@@ -252,7 +252,13 @@ class GeminiModelClient:
             "sentence saying what happens in the reel. intent is one plain sentence saying what the reel is "
             "trying to get the viewer to feel or do. objective is the creator's most likely aim: grow (reach new "
             "people), sell (a product or service), brand (show off a partner or the creator's fit for one), "
-            "community (speak to existing followers) or other. Keep the other free-text tags under ten words. "
+            "community (speak to existing followers) or other. text_background, text_font and text_position describe "
+            "the main words written on screen (not subtitles of speech): text_background is no_box (letters "
+            "straight on the picture, with or without an outline or shadow), white_box (on a white or very light "
+            "label), dark_box (on a black or dark see-through box) or colour_box (on a coloured label); text_font "
+            "is plain (an ordinary clean sans), bold (a heavy or tall condensed headline face), serif, typewriter "
+            "or handwritten (script or marker); text_position is where most of it sits. Use no_text for all "
+            "three when there are no words on screen. Keep the other free-text tags under ten words. "
             "If no video is attached, work from the caption alone and do not invent visuals."
             f"\nCaption: {caption!r}"
         )
@@ -721,6 +727,32 @@ class GeminiModelClient:
         )
         out, usage = self._generate([{"text": prompt}], _arr(OPENING_SCHEMA), temperature=0.8)
         return self._result(out or [], usage)
+
+    def read_question(self, *, question, traits, measures):
+        catalogue = "\n".join(
+            f"- {t['key']}: {t['name']}. Values: " + "; ".join(f"{v} = {label}" for v, label in t["values"].items())
+            for t in traits
+        )
+        ways = "\n".join(f"- {m['key']}: {m['name']}" for m in measures)
+        prompt = (
+            "A small Instagram creator asked a question about what works on their reels. We can only answer "
+            "questions that compare reels on one of the traits below, using the values listed. Read the question "
+            "and say which trait it is about (or none if it fits none of them), which values it compares (empty "
+            "if it asks which is best of all of them; if it names one value against 'without' or 'no' that "
+            "value, include the value that means without), and which measure of 'better' it means (usual if it "
+            "does not say). restated is the question in under twelve plain words, as the creator would say it.\n"
+            f"Traits:\n{catalogue}\n\nMeasures:\n{ways}\n\nQuestion: {question!r}"
+        )
+        schema = _obj(
+            {
+                "trait": {"type": "STRING", "enum": [t["key"] for t in traits] + ["none"]},
+                "sides": _arr(STR),
+                "measure": {"type": "STRING", "enum": [m["key"] for m in measures]},
+                "restated": STR,
+            }
+        )
+        out, usage = self._generate([{"text": prompt}], schema, temperature=0.1)
+        return self._result(out or {}, usage)
 
     def word_verdict(self, *, evidence):
         prompt = (

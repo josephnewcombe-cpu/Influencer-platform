@@ -7,7 +7,15 @@ from sqlalchemy.orm import Session
 
 from app.models import PlaybookEntry
 
-ELEMENT_NAMES = {"hook": "Hook", "opener": "Opener", "ending": "Ending", "clip": "Take", "concept": "Concept"}
+ELEMENT_NAMES = {
+    "hook": "Hook",
+    "opener": "Opener",
+    "ending": "Ending",
+    "clip": "Take",
+    "concept": "Concept",
+    "style": "Text style",
+    "font": "Font",
+}
 
 
 def _key(label: str) -> str:

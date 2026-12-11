@@ -70,8 +70,13 @@ def test_tag_validation_and_similarity():
         "summary": "a mum talks about broken sleep",
         "intent": "make tired parents feel seen",
         "objective": "grow",
+        "text_background": "white_box",
+        "text_font": "plain",
+        "text_position": "top",
     }
     assert validate_tags(base)["pace_cuts"] == 3
+    with pytest.raises(ValueError):
+        validate_tags({**base, "text_font": "comic"})
     with pytest.raises(ValueError):
         validate_tags({**base, "hook_type": "shout"})
     assert too_similar(base, {**base, "topic": "different"})  # topic is not a difference key

@@ -13,7 +13,7 @@ import statistics
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.domain.tags import PATTERN_KEYS
+from app.domain.tags import NOT_A_VALUE, PATTERN_KEYS
 from app.domain.verdict import LEAD_METRIC_FOR_GOAL
 from app.models import Creator, IgAccount, Post, TagSet
 
@@ -71,7 +71,7 @@ def find(session: Session, creator: Creator) -> list[dict]:
     for key, name in PATTERN_KEYS.items():
         groups: dict[str, list[float]] = {}
         for tags, val in scored:
-            if tags.get(key) not in (None, "", "other", "none"):
+            if tags.get(key) not in NOT_A_VALUE:
                 groups.setdefault(tags[key], []).append(val)
         if len(groups) < 2:
             continue  # nothing to compare against

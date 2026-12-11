@@ -2111,3 +2111,25 @@ body:has(.tab-bar) .jshell { padding-bottom: calc(88px + env(safe-area-inset-bot
 .deck-close { align-self: flex-start; border: 0; background: #fff; color: #111; border-radius: 30px; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer; }
 .deck-sheet-line { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; }
 .deck-kept-thumb .clip-empty span { display: none; }
+
+/* Ask about your reels */
+@font-face { font-family: 'CTP Strong'; src: url('/fonts/BebasNeue-Regular.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'CTP Serif'; src: url('/fonts/DMSerifDisplay-Regular.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'CTP Typewriter'; src: url('/fonts/CourierPrime-Bold.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'CTP Hand'; src: url('/fonts/PatrickHand-Regular.ttf') format('truetype'); font-display: swap; }
+.clip-text.is-font-plain { font-family: Inter, system-ui, sans-serif; font-weight: 700; }
+.clip-text.is-font-bold { font-family: 'CTP Strong', Impact, sans-serif; font-weight: 400; letter-spacing: 0.02em; font-size: 1.25em; }
+.clip-text.is-font-serif { font-family: 'CTP Serif', Georgia, serif; font-weight: 400; }
+.clip-text.is-font-typewriter { font-family: 'CTP Typewriter', 'Courier New', monospace; font-weight: 700; }
+.clip-text.is-font-handwritten { font-family: 'CTP Hand', 'Comic Sans MS', cursive; font-weight: 400; font-size: 1.1em; }
+.ask-examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ask-examples .btn-pill-sm { text-align: left; white-space: normal; height: auto; padding-top: 7px; padding-bottom: 7px; }
+.ask-sides { display: flex; flex-direction: column; gap: 18px; margin-top: 16px; }
+.ask-side-head { display: flex; flex-direction: column; gap: 2px; }
+.ask-side-label { font-size: 15px; line-height: 20px; font-weight: 600; }
+.ask-side-meta { font-size: 13px; line-height: 17px; color: var(--muted); }
+.ask-bar { height: 8px; border-radius: 8px; background: var(--bg-page); margin-top: 8px; overflow: hidden; }
+.ask-bar span { display: block; height: 100%; border-radius: 8px; background: var(--muted-light); }
+.ask-side.is-best .ask-bar span { background: var(--ink); }
+.ask-looks { display: flex; gap: 10px; overflow-x: auto; padding: 12px 2px 4px; }
+.ask-look { flex: 0 0 96px; display: flex; flex-direction: column; gap: 4px; }

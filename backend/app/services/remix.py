@@ -95,9 +95,14 @@ def start(
     caption: str | None = None,
     style: str | None = None,
     idea: str | None = None,
+    n_hooks: int | None = None,
+    vary: dict[str, list[str]] | None = None,
 ) -> tuple[Test, list[Variant]]:
     """Copy the reel's video into a light-format test. With hooks given (the "try this today" flow)
-    the creator's own openings, caption and text style are used instead of writing new ones."""
+    the creator's own openings, caption and text style are used instead of writing new ones.
+
+    With vary (a test that answers her question about the look), n_hooks openings are written and
+    every look goes on every opening, so the look is the thing the test compares."""
     acct = session.get(IgAccount, post.ig_account_id)
     links = {m.ig_media_id: m.media_url for m in ig.list_reels(token, acct.ig_user_id)}
     link = links.get(post.ig_media_id)
@@ -129,9 +134,10 @@ def start(
             goal=creator.goal.value,
             hypotheses=hyps,
             notes=playbook.for_brief(session, creator.id) + themes.for_brief(session, creator.id),
-            n=N_HOOKS,
+            n=n_hooks or N_HOOKS,
         )
-    if len(hooks) < 2:
+        hooks = list(hooks)[: n_hooks or N_HOOKS]
+    if len(hooks) < (1 if vary else 2):
         raise RemixError("We couldn't write new openings for that reel. Try a different one.")
 
     concept = Concept(creator_id=creator.id, idea=idea or f"New openings for: {label}")
@@ -189,5 +195,5 @@ def start(
     session.flush()
     session.refresh(brief)
     test = builder.start_test(session, brief)
-    variants = builder.build_variants(session, test, model, n=len(hooks), caption=caption, text_style=style)
+    variants = builder.build_variants(session, test, model, n=len(hooks), caption=caption, text_style=style, vary=vary)
     return test, variants

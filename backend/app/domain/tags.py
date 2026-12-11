@@ -1,6 +1,10 @@
 """Content tag vocabulary. Versioned: changing it mid-stream breaks comparisons."""
 
-VOCABULARY_VERSION = 2
+VOCABULARY_VERSION = 3
+
+# How on-screen words are drawn. "no_text" means the reel has no words on screen at all.
+TEXT_BACKGROUNDS = ["no_box", "white_box", "dark_box", "colour_box", "no_text"]
+TEXT_FONTS = ["plain", "bold", "serif", "typewriter", "handwritten", "no_text"]
 
 VOCABULARY: dict[str, dict] = {
     "hook_type": {"type": "enum", "values": ["question", "claim", "named_concept", "story_opener", "other"]},
@@ -18,6 +22,10 @@ VOCABULARY: dict[str, dict] = {
     "summary": {"type": "text"},
     "intent": {"type": "text"},
     "objective": {"type": "enum", "values": ["grow", "sell", "brand", "community", "other"]},
+    # Added in v3: how the words on screen look, so a creator can ask whether a look works.
+    "text_background": {"type": "enum", "values": TEXT_BACKGROUNDS},
+    "text_font": {"type": "enum", "values": TEXT_FONTS},
+    "text_position": {"type": "enum", "values": ["top", "middle", "bottom", "no_text"]},
 }
 
 # Tags worth comparing against results: a small fixed set of values each.
@@ -27,7 +35,12 @@ PATTERN_KEYS = {
     "sound": "sound",
     "call_to_action": "ending",
     "objective": "aim",
+    "text_background": "text background",
+    "text_font": "font",
 }
+
+# Values that say a trait is missing rather than what it is, so they are never compared.
+NOT_A_VALUE = (None, "", "other", "none", "no_text")
 
 # Tags compared when deciding whether two variants are too similar to count as separate tests.
 DIFFERENCE_KEYS = ("hook_type", "hook_text", "opening_visual", "audience_cue", "format")

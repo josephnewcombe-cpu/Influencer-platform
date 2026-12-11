@@ -548,6 +548,26 @@ class PlannedPost(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class Question(Base):
+    """A question the creator asked about their own reels, e.g. "does a white background do better?".
+
+    It is answered first from past reels (a hint: those reels differ in other ways too), and can
+    then be settled by a test that changes only the thing asked about."""
+
+    __tablename__ = "question"
+
+    id: Mapped[uuid.UUID] = _uuid()
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("creator.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    # What is being compared and on what measure, as the model read the question.
+    reading: Mapped[dict] = mapped_column(JSONType, default=dict)
+    # unclear (we could not tell what to compare), answered (from past reels), testing, settled
+    status: Mapped[str] = mapped_column(String(16), default="answered", server_default="answered")
+    test_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("test.id", ondelete="SET NULL"))
+    result: Mapped[dict | None] = mapped_column(JSONType)  # what the test showed, once its verdict is out
+    created_at: Mapped[datetime] = _created()
+
+
 class Alert(Base):
     """Something the creator (and the team) must act on, e.g. a refused trial reel."""
 

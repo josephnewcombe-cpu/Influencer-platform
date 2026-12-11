@@ -15,7 +15,7 @@ import statistics
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.domain.tags import PATTERN_KEYS
+from app.domain.tags import NOT_A_VALUE, PATTERN_KEYS
 from app.models import Creator, FollowerDay, IgAccount, Post, TagSet
 
 MIN_TRIALS = 3
@@ -82,7 +82,7 @@ def summary(session: Session, creator: Creator) -> dict | None:
         for key, name in PATTERN_KEYS.items():
             groups: dict[str, list[int]] = {}
             for views, tags in described:
-                if tags.get(key) not in (None, "", "other", "none"):
+                if tags.get(key) not in NOT_A_VALUE:
                     groups.setdefault(tags[key], []).append(views)
             if len(groups) < 2:
                 continue

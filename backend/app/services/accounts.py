@@ -267,6 +267,9 @@ def ingest_back_catalogue(
                 video_path=item.media_url or item.ig_media_id,
                 caption=item.caption,
             )
+            from app.services.tagging import with_known_text
+
+            tags = with_known_text(session, post, tags, watched=False)
             session.add(
                 TagSet(post_id=post.id, vocabulary_version=VOCABULARY_VERSION, tags=tags, model_call_id=call.id)
             )

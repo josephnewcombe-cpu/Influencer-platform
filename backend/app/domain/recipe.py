@@ -28,8 +28,10 @@ class Recipe(BaseModel):
     light_clip_id: uuid.UUID | None = None
 
     hook_text: str = ""  # on-screen text
-    # How the hook is drawn. Kept the same across a test so style is never what differs.
+    # How the hook is drawn. Kept the same across an ordinary test so style is never what differs;
+    # a test that answers a creator's question about the look varies one of these on purpose.
     text_style: Literal["classic", "label", "shade"] = "classic"
+    font: Literal["plain", "bold", "serif", "typewriter", "handwritten"] = "plain"
     caption: str = ""
 
     # Cosmetic tweaks allowed only on re-rolls (mirror, crop, font).
@@ -56,11 +58,17 @@ class Recipe(BaseModel):
         else:
             out = {"clip": str(self.light_clip_id)}
         out["hook"] = self.hook_text.strip().lower()
+        # The look only counts when there are words to look at. In an ordinary test it is the same
+        # on every version, so it never shows up as an effect.
+        if out["hook"]:
+            out["style"] = self.text_style
+            out["font"] = self.font
         return out
 
     def meaning_key(self) -> tuple:
         """What makes a variant a distinct test. Captions and cosmetic tweaks do not count."""
         e = self.elements()
+        look = (e.get("style", ""), e.get("font", ""))
         if self.format == "full":
-            return ("full", e["opener"], e["structure"], e["ending"], e["hook"])
-        return ("light", e["clip"], e["hook"])
+            return ("full", e["opener"], e["structure"], e["ending"], e["hook"], *look)
+        return ("light", e["clip"], e["hook"], *look)
