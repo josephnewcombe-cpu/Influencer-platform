@@ -103,14 +103,18 @@ def ingest_account(account_id: str) -> int:
     from app.services.accounts import ingest_back_catalogue
 
     ig, cipher, model, _ = _deps()
+    from app.integrations.instagram import ApiAccessBlocked
     from app.services import setup
+    from app.services.accounts import clear_block, note_blocked
     from app.services.accounts import refresh_followers as read_followers
 
     try:
         # Followers first, in their own transaction, so a reel that fails to read further on can
         # never undo them.
         with unit_of_work() as s:
-            read_followers(s, s.get(IgAccount, uuid.UUID(account_id)), ig, cipher)
+            acct = s.get(IgAccount, uuid.UUID(account_id))
+            read_followers(s, acct, ig, cipher)
+            clear_block(s, acct)
         with unit_of_work() as s:
             acct = s.get(IgAccount, uuid.UUID(account_id))
             new = ingest_back_catalogue(s, acct, ig, cipher, model, followers=False)
@@ -119,6 +123,14 @@ def ingest_account(account_id: str) -> int:
                 setup.mark(acct, failed_at=None)
             else:
                 setup.mark(acct, ingested_at=True, failed_at=None)
+    except ApiAccessBlocked as exc:
+        # Meta is refusing every call for this account: pause it rather than fail and retry.
+        with unit_of_work() as s:
+            acct = s.get(IgAccount, uuid.UUID(account_id))
+            note_blocked(s, acct, exc)
+            if not (acct.setup or {}).get("ready_at"):
+                setup.mark(acct, failed_at=True)
+        return 0
     except Exception:
         with unit_of_work() as s:  # say so on the creator's screen instead of leaving it spinning
             acct = s.get(IgAccount, uuid.UUID(account_id))
@@ -155,7 +167,11 @@ def refresh_accounts(timestamp: int) -> int:
         ids = [
             str(i)
             for i in s.scalars(
-                select(IgAccount.id).where(IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None))
+                select(IgAccount.id).where(
+                    IgAccount.disconnected_at.is_(None),
+                    IgAccount.token_ciphertext.is_not(None),
+                    IgAccount.blocked_at.is_(None),  # blocked ones are probed by refresh_followers
+                )
             )
         ]
     for account_id in ids:
@@ -167,24 +183,41 @@ def refresh_accounts(timestamp: int) -> int:
 @app.task(queue="collect", queueing_lock="refresh_followers")
 def refresh_followers(timestamp: int) -> int:
     """Every hour: read each connected account's follower total, so the app shows what Instagram
-    shows. One call per account; the fuller read (daily gains, audience) comes with refresh_accounts."""
-    from sqlalchemy import select
+    shows. One call per account; the fuller read (daily gains, audience) comes with refresh_accounts.
 
+    It is also the one probe of an account Meta has blocked, once its back-off is over: if the call
+    goes through, the block is lifted and a full refresh catches up on what was missed."""
+    from sqlalchemy import or_, select
+
+    from app.integrations.instagram import ApiAccessBlocked
     from app.models import IgAccount
-    from app.services.accounts import refresh_follower_total
+    from app.services.accounts import clear_block, note_blocked, refresh_follower_total
 
     ig, cipher, _, _ = _deps()
+    now = datetime.now(UTC)
     with unit_of_work() as s:
         ids = list(
             s.scalars(
-                select(IgAccount.id).where(IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None))
+                select(IgAccount.id).where(
+                    IgAccount.disconnected_at.is_(None),
+                    IgAccount.token_ciphertext.is_not(None),
+                    or_(IgAccount.blocked_until.is_(None), IgAccount.blocked_until <= now),
+                )
             )
         )
     done = 0
     for account_id in ids:
         try:
             with unit_of_work() as s:
-                done += refresh_follower_total(s, s.get(IgAccount, account_id), ig, cipher)
+                acct = s.get(IgAccount, account_id)
+                ok = refresh_follower_total(s, acct, ig, cipher)
+                done += ok
+                back = ok and clear_block(s, acct)
+            if back:
+                ingest_account.defer(account_id=str(account_id))
+        except ApiAccessBlocked as exc:
+            with unit_of_work() as s:
+                note_blocked(s, s.get(IgAccount, account_id), exc)
         except Exception:
             log.exception("could not refresh followers for %s", account_id)
     return done
@@ -200,8 +233,8 @@ def tag_account(account_id: str) -> int:
     ig, cipher, model, storage = _deps()
     with unit_of_work() as s:
         acct = s.get(IgAccount, uuid.UUID(account_id))
-        if acct is None or acct.disconnected_at is not None:
-            return 0
+        if acct is None or acct.disconnected_at is not None or acct.blocked_at is not None:
+            return 0  # a blocked account is tagged once access is back and the refresh runs again
         sources = tagging.sources_for_account(s, acct, ig, token_for(s, acct, ig, cipher), storage)
         creator = s.get(Creator, acct.creator_id)
         creator_id, unread = str(acct.creator_id), creator.creative_audit is None

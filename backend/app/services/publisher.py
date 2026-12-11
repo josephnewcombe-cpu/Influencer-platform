@@ -24,6 +24,7 @@ from app.domain.recipe import Recipe
 from app.domain.schedule import plan_schedule
 from app.integrations.crypto import TokenCipher
 from app.integrations.instagram import (
+    ApiAccessBlocked,
     InstagramClient,
     InstagramError,
     RateLimited,
@@ -46,7 +47,7 @@ from app.models import (
     VerdictCall,
 )
 from app.services import notify, similar
-from app.services.accounts import raise_alert, token_for
+from app.services.accounts import note_blocked, raise_alert, token_for
 
 MAX_ATTEMPTS = 3
 MAX_POLLS = 30
@@ -223,6 +224,13 @@ def execute_attempt(
             "Your Instagram connection has expired. Reconnect to resume this test.",
             exc,
         )
+        return None
+    except ApiAccessBlocked as exc:
+        # Meta is refusing every call for this account: wait until it is next tried, then post.
+        attempt.status = PublishStatus.SCHEDULED
+        attempt.error_code, attempt.error = exc.code, str(exc)
+        attempt.scheduled_for = note_blocked(session, acct, exc, now)
+        attempt.attempts = max(attempt.attempts - 1, 0)  # not the post's fault
         return None
     except RateLimited as exc:
         attempt.status = PublishStatus.SCHEDULED

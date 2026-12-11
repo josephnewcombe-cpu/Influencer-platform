@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from app.config import Settings
@@ -119,3 +120,84 @@ def test_account_and_follower_refreshes_survive_a_missed_tick():
     assert ("refresh_followers", "2026-12-08/6") not in _names(day.replace(minute=39))
     assert ("refresh_followers", "2026-12-08/6") in _names(day.replace(minute=52))
     assert all(len(p) <= 16 for _, p in _names(day.replace(hour=23, minute=59)))
+
+
+# --- "API access blocked" ---
+
+BLOCKED = {"error": {"message": "API access blocked.", "type": "OAuthException", "code": 200, "fbtrace_id": "Abc"}}
+
+
+def test_graph_recognises_api_access_blocked_and_keeps_metas_code():
+    from app.integrations.instagram import ApiAccessBlocked
+    from app.integrations.instagram.graph import classify_error
+
+    exc = classify_error(BLOCKED)
+    assert isinstance(exc, ApiAccessBlocked)
+    assert exc.meta == {"code": 200, "type": "OAuthException", "fbtrace_id": "Abc"}
+
+
+def _blocked(fake_ig, calls):
+    from app.integrations.instagram import ApiAccessBlocked
+
+    def refuse(*a, **k):
+        calls.append(1)
+        raise ApiAccessBlocked("API access blocked.", raw=BLOCKED)
+
+    for name in ("followers", "follower_gains", "audience", "list_reels", "insights", "comments"):
+        setattr(fake_ig, name, refuse)
+
+
+def test_a_blocked_account_is_paused_backed_off_and_the_creator_told(session, fake_ig, cipher):
+    from app.integrations.instagram import AccountPaused, ApiAccessBlocked
+    from app.models import Alert
+
+    acct = _connected(session, fake_ig, cipher)
+    calls: list = []
+    _blocked(fake_ig, calls)
+    with pytest.raises(ApiAccessBlocked) as caught:
+        accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    until = accounts.note_blocked(session, acct, caught.value, NOW)
+    assert len(calls) == 1  # the first refusal stops the run
+    assert acct.blocked_at == NOW and until == NOW + timedelta(hours=1)
+    assert acct.block["code"] == 200 and acct.block["strikes"] == 1
+
+    # While it waits, nothing calls Meta.
+    with pytest.raises(AccountPaused) as caught:
+        accounts.token_for(session, acct, fake_ig, cipher, NOW + timedelta(minutes=30))
+    assert accounts.note_blocked(session, acct, caught.value, NOW) == until  # our own wait is not a strike
+    assert len(calls) == 1
+
+    # Still refused after the wait: the next wait doubles, and the creator is told only once.
+    later = NOW + timedelta(hours=1, minutes=5)
+    with pytest.raises(ApiAccessBlocked) as caught:
+        accounts.refresh_follower_total(session, acct, fake_ig, cipher, later)
+    assert accounts.note_blocked(session, acct, caught.value, later) == later + timedelta(hours=2)
+    alerts = session.scalars(
+        select(Alert).where(Alert.creator_id == acct.creator_id, Alert.kind == "instagram_blocked")
+    )
+    assert len(alerts.all()) == 1
+
+    # Access comes back: the block lifts and the alert is put away.
+    fake_ig.followers = lambda token, ig_user_id: 1950
+    after = later + timedelta(hours=3)
+    assert accounts.refresh_follower_total(session, acct, fake_ig, cipher, after)
+    assert accounts.clear_block(session, acct) and acct.blocked_at is None and acct.followers_count == 1950
+    open_alerts = session.scalars(
+        select(Alert).where(
+            Alert.creator_id == acct.creator_id, Alert.kind == "instagram_blocked", Alert.resolved_at.is_(None)
+        )
+    )
+    assert open_alerts.all() == []
+
+
+def test_collector_skips_a_blocked_account_and_pauses_one_on_its_first_refusal(session, fake_ig, cipher):
+    acct = _connected(session, fake_ig, cipher)
+    fake_ig.accounts[acct.ig_user_id].media = [
+        MediaItem(f"b{i}", f"Reel {i}", NOW - timedelta(hours=2), shared_to_feed=True) for i in range(3)
+    ]
+    accounts.ingest_back_catalogue(session, acct, fake_ig, cipher, now=NOW)
+    calls: list = []
+    _blocked(fake_ig, calls)
+    collector.run_collector(session, fake_ig, cipher, now=NOW + timedelta(hours=25))
+    assert len(calls) == 1 and acct.blocked_at is not None  # one refusal, then the other reels wait
+    assert collector.due_snapshots(session, NOW + timedelta(hours=26)) == []

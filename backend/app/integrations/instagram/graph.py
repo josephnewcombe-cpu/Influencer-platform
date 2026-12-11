@@ -8,6 +8,7 @@ flagged "VERIFY" are the ones the docs were unclear on.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -16,6 +17,7 @@ import httpx
 from app.config import Settings
 from app.integrations.instagram.client import (
     AccountInfo,
+    ApiAccessBlocked,
     ContainerStatus,
     InsightValues,
     InstagramError,
@@ -27,6 +29,8 @@ from app.integrations.instagram.client import (
     TrialCapReached,
     TrialFollowerRequirement,
 )
+
+log = logging.getLogger(__name__)
 
 SCOPES = [
     "instagram_basic",
@@ -60,6 +64,8 @@ def classify_error(payload: dict) -> InstagramError:
         return TrialFollowerRequirement(msg, raw=payload)
     if "maximum number of trial reels" in low:
         return TrialCapReached(msg, raw=payload)
+    if "api access blocked" in low:
+        return ApiAccessBlocked(msg, raw=payload)
     if err.get("code") == 190:
         return TokenExpired(msg, raw=payload)
     if err.get("code") in (4, 17, 32, 613) or "rate limit" in low:
@@ -82,7 +88,11 @@ class GraphInstagramClient:
         r = self.http.request(method, f"{self.base}/{path.lstrip('/')}", params=params)
         data = r.json() if r.content else {}
         if r.status_code >= 400 or "error" in data:
-            raise classify_error(data)
+            exc = classify_error(data)
+            # Meta's code and subcode say why; keep them, since the message alone is often vague.
+            level = logging.WARNING if isinstance(exc, ApiAccessBlocked | TokenExpired) else logging.INFO
+            log.log(level, "Instagram refused %s %s (%s): %s meta=%s", method, path, exc.code, exc, exc.meta)
+            raise exc
         return data
 
     # --- Login (VERIFY: Unified Login dialog and token exchange) ---
@@ -273,6 +283,8 @@ class GraphInstagramClient:
                         timeframe="this_month",
                         breakdown=by,
                     )
+                except ApiAccessBlocked:
+                    raise  # the rest would be refused too
                 except InstagramError:
                     continue
                 rows: list[list] = []

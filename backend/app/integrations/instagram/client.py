@@ -22,6 +22,13 @@ class InstagramError(Exception):
         super().__init__(message)
         self.raw = raw or {}
 
+    @property
+    def meta(self) -> dict:
+        """Meta's own error code, subcode, type and trace id, for the logs and for Meta support."""
+        err = self.raw.get("error", {}) if isinstance(self.raw, dict) else {}
+        err = err if isinstance(err, dict) else {}
+        return {k: err.get(k) for k in ("code", "error_subcode", "type", "fbtrace_id") if err.get(k) is not None}
+
 
 class NoInstagramAccount(InstagramError):
     """The Facebook login worked, but no Page it can see has an Instagram professional account."""
@@ -33,6 +40,19 @@ class TokenExpired(InstagramError):
 
 class RateLimited(InstagramError):
     code = "rate_limited"
+
+
+class ApiAccessBlocked(InstagramError):
+    """'API access blocked.': Meta refuses every call for this account (or this app) until something
+    is fixed on Meta's side. Retrying does not help, so the account is paused and backed off."""
+
+    code = "api_access_blocked"
+
+
+class AccountPaused(ApiAccessBlocked):
+    """Raised by us, without calling Meta, while a blocked account waits out its back-off."""
+
+    code = "account_paused"
 
 
 class TrialFollowerRequirement(InstagramError):

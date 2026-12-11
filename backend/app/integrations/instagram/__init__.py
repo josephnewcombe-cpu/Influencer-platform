@@ -1,5 +1,7 @@
 from app.integrations.instagram.client import (  # noqa: F401
     AccountInfo,
+    AccountPaused,
+    ApiAccessBlocked,
     ContainerStatus,
     InsightValues,
     InstagramClient,

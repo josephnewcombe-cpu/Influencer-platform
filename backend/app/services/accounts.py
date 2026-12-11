@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.domain.tags import VOCABULARY_VERSION
 from app.integrations.crypto import TokenCipher
-from app.integrations.instagram import InstagramClient, TokenExpired
+from app.integrations.instagram import AccountPaused, ApiAccessBlocked, InstagramClient, TokenExpired
 from app.integrations.model_client import ModelClient, logged_call
 from app.models import (
     Alert,
@@ -31,6 +31,10 @@ from app.services import setup
 log = logging.getLogger(__name__)
 
 REFRESH_WINDOW = timedelta(days=7)
+# After Meta blocks API access: wait an hour, then double the wait each time it still refuses.
+BLOCK_BACKOFF_FIRST = timedelta(hours=1)
+BLOCK_BACKOFF_MAX = timedelta(hours=24)
+BLOCKED_KIND = "instagram_blocked"
 AUDIT_REEL_CAP = 150  # far enough back to take in a creator's run of trial reels
 INGEST_BUDGET_S = 540  # one run must end well inside the worker's request limit
 
@@ -114,6 +118,8 @@ def token_for(
     now = now or datetime.now(UTC)
     if acct.disconnected_at or not acct.token_ciphertext:
         raise TokenExpired("account disconnected")
+    if acct.blocked_until and acct.blocked_until > now:
+        raise AccountPaused(f"Instagram blocked API access; waiting until {acct.blocked_until.isoformat()}")
     token = cipher.decrypt(acct.token_ciphertext)
     if acct.token_expires_at and acct.token_expires_at - now < REFRESH_WINDOW:
         if acct.token_expires_at <= now:
@@ -122,6 +128,57 @@ def token_for(
         acct.token_ciphertext = cipher.encrypt(token)
         acct.token_expires_at = expires
     return token
+
+
+def note_blocked(session: Session, acct: IgAccount, exc: ApiAccessBlocked, now: datetime | None = None) -> datetime:
+    """Meta refused a call with "API access blocked". Stop calling for this account, back off, and
+    tell the creator once. Returns when the account may be tried again."""
+    now = now or datetime.now(UTC)
+    if isinstance(exc, AccountPaused):  # our own wait, not a fresh refusal from Meta
+        return acct.blocked_until or now
+    strikes = (acct.block or {}).get("strikes", 0) + 1
+    wait = min(BLOCK_BACKOFF_FIRST * 2 ** (strikes - 1), BLOCK_BACKOFF_MAX)
+    first = acct.blocked_at is None
+    acct.blocked_at = acct.blocked_at or now
+    acct.blocked_until = now + wait
+    acct.block = {"message": str(exc), "strikes": strikes, "last_refused_at": now.isoformat(), **exc.meta}
+    log.warning(
+        "Instagram blocked API access for account %s (strike %d, next try %s): %s meta=%s",
+        acct.id,
+        strikes,
+        acct.blocked_until.isoformat(),
+        exc,
+        exc.meta,
+    )
+    if first:
+        raise_alert(
+            session,
+            acct.creator_id,
+            BLOCKED_KIND,
+            "Instagram has stopped letting the app read your account, so your numbers aren't updating "
+            "and nothing will be posted for now. Nothing is lost: we keep checking, and everything "
+            "catches up as soon as Instagram allows it again.",
+            account_id=acct.id,
+        )
+    session.flush()
+    return acct.blocked_until
+
+
+def clear_block(session: Session, acct: IgAccount) -> bool:
+    """A call went through again. True if the account had been blocked."""
+    if acct.blocked_at is None:
+        return False
+    log.info("Instagram API access is back for account %s after %s", acct.id, acct.block)
+    acct.blocked_at = acct.blocked_until = acct.block = None
+    now = datetime.now(UTC)
+    for alert in session.scalars(
+        select(Alert).where(
+            Alert.creator_id == acct.creator_id, Alert.kind == BLOCKED_KIND, Alert.resolved_at.is_(None)
+        )
+    ):
+        alert.resolved_at = now
+    session.flush()
+    return True
 
 
 def raise_alert(session: Session, creator_id, kind: str, message: str, **context) -> Alert:
@@ -186,6 +243,8 @@ def record_follower_total(
     now = now or datetime.now(UTC)
     try:
         total = ig.followers(token, acct.ig_user_id)
+    except ApiAccessBlocked:
+        raise  # every other call would be refused too: the caller pauses the account
     except Exception as exc:
         log.warning("could not read the follower total for %s: %s", acct.id, exc)
         return False
@@ -223,11 +282,15 @@ def record_followers(
     try:
         for day, gained in ig.follower_gains(token, acct.ig_user_id):
             row(day).gained = gained
+    except ApiAccessBlocked:
+        raise
     except Exception as exc:  # under 100 followers, or the insight is not available yet
         log.info("no daily follower counts for %s: %s", acct.id, exc)
     try:
         if found := ig.audience(token, acct.ig_user_id):
             acct.audience = {**found, "read_on": now.date().isoformat()}
+    except ApiAccessBlocked:
+        raise
     except Exception as exc:
         log.info("no audience breakdown for %s: %s", acct.id, exc)
     session.flush()
@@ -318,7 +381,7 @@ def ingest_back_catalogue(
         try:
             with session.begin_nested():
                 new += _ingest_reel(session, acct, ig, token, item, model, resumed, now)
-        except TokenExpired:
+        except (TokenExpired, ApiAccessBlocked):
             raise
         except Exception:
             log.exception("could not read reel %s for %s", item.ig_media_id, acct.id)

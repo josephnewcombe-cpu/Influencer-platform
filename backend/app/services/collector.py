@@ -13,9 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.integrations.crypto import TokenCipher
-from app.integrations.instagram import InstagramClient
+from app.integrations.instagram import ApiAccessBlocked, InstagramClient
 from app.models import IgAccount, MetricSnapshot, Post, SnapshotAge
-from app.services.accounts import snapshot_from_insights, store_comments, token_for
+from app.services.accounts import note_blocked, snapshot_from_insights, store_comments, token_for
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +36,8 @@ def due_snapshots(session: Session, now: datetime) -> list[tuple[Post, SnapshotA
             Post.published_at >= now - timedelta(days=8),
             IgAccount.disconnected_at.is_(None),
             IgAccount.token_ciphertext.is_not(None),
+            # Blocked by Meta: every reading would be refused. They are caught up once access is back.
+            IgAccount.blocked_at.is_(None),
         )
     )
     for post in posts:
@@ -84,6 +86,10 @@ def run_collector(session: Session, ig: InstagramClient, cipher: TokenCipher, no
         try:
             with session.begin_nested():
                 take_snapshot(session, post, age, ig, cipher, now)
+        except ApiAccessBlocked as exc:
+            # Pausing the account makes token_for refuse its other reels here without calling Meta.
+            note_blocked(session, session.get(IgAccount, post.ig_account_id), exc, now)
+            continue
         except Exception:
             log.exception("could not collect %s numbers for post %s", age.value, post.id)
             continue
