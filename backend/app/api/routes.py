@@ -56,8 +56,10 @@ from app.services import (
     backtest,
     builder,
     creative,
+    deck,
     growth,
     moments,
+    nextup,
     numbers,
     patterns,
     planner,
@@ -517,6 +519,65 @@ def my_today(creator: Creator = Depends(current_creator), session: Session = Dep
     if out and not out.get("summary"):  # picked before the one-line summary existed
         out["summary"] = today.summary(today.opening_plan(session, creator), out["clip"])
     return {"today": out}
+
+
+# --- The morning deck --------------------------------------------------------------------------------
+
+
+@router.get("/me/deck")
+def my_deck(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """This morning's suggestions as cards to keep or pass. A fresh pick and fresh ideas are queued
+    once a day; the cards already here are shown until they land."""
+    queue = []
+    if today.claim_refresh(creator):
+        queue.append("today_pick")
+    if nextup.claim_fresh(creator):
+        queue.append("deck_ideas")
+    out = deck.view(creator)
+    if any(c["kind"] == "today" for c in out["cards"]):
+        today.mark_seen(creator)  # the pick is on top of the deck, so she sees it
+    session.commit()
+    for name in queue:
+        jobs.defer(name, creator_id=str(creator.id))
+    return {**out, "refreshing": bool(queue)}
+
+
+class SwipeIn(BaseModel):
+    card_id: str = Field(min_length=6, max_length=40)
+    liked: bool
+    reason: str = Field(default="", max_length=300)
+
+
+@router.post("/me/deck/swipe")
+def swipe_card(body: SwipeIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """Keep or pass one card. Both are remembered: what she keeps is a direction later suggestions
+    lean towards, what she passes (with her reason) one they steer away from."""
+    if deck.swipe(creator, body.card_id, body.liked, body.reason) is None:
+        raise HTTPException(404, "That card has been replaced by a newer one. Pull down to refresh.")
+    session.commit()
+    return deck.view(creator)
+
+
+@router.post("/me/deck/undo")
+def undo_swipe(body: SwipeIn, creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    deck.undo(creator, body.card_id)
+    session.commit()
+    return deck.view(creator)
+
+
+@router.post("/me/deck/more", status_code=202)
+def more_cards(creator: Creator = Depends(current_creator), session: Session = Depends(get_session)):
+    """She has been through the deck: new ideas, and a new pick if she passed on today's."""
+    view = deck.view(creator)
+    jobs.defer("deck_ideas", creator_id=str(creator.id))
+    passed_pick = any(
+        f.get("what") == "pick" and not f.get("liked") and f.get("day") == datetime.now(UTC).date().isoformat()
+        for f in creator.today_feedback or []
+        if f.get("card")
+    )
+    if passed_pick and not any(c["kind"] == "today" for c in view["cards"] + view["kept"]):
+        jobs.defer("today_pick", creator_id=str(creator.id))
+    return {"queued": True}
 
 
 @router.get("/me/posts/{post_id}/video")

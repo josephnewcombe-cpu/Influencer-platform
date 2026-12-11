@@ -207,6 +207,11 @@ def suggest(session: Session, creator: Creator, model: ModelClient, now: datetim
         return None
     # Asking again should bring different ideas, so the last set counts as used too.
     last = [i["first_line"] for i in (creator.next_reels or {}).get("ideas", [])]
+    from app.services.today import feedback_for_prompt, likes_for_prompt
+
+    # Ideas she passed on in the morning deck never come back.
+    passed = [f["line"] for f in creator.today_feedback or [] if f.get("what") == "idea" and f.get("line")]
+    last = list(dict.fromkeys(last + passed[-30:]))
     about = creator.onboarding or {}
     found, _ = logged_call(
         session,
@@ -222,6 +227,8 @@ def suggest(session: Session, creator: Creator, model: ModelClient, now: datetim
         page=(creator.creative_audit or {}).get("about") or "",
         goal=creator.goal.value,
         n=IDEAS,
+        rejected=feedback_for_prompt(creator),
+        liked=likes_for_prompt(creator),
     )
     taken = {_plain(h) for h in used + last}
     ideas = []
@@ -257,3 +264,15 @@ def suggest(session: Session, creator: Creator, model: ModelClient, now: datetim
     creator.next_reels = out
     session.flush()
     return out
+
+
+def claim_fresh(creator: Creator, now: datetime | None = None) -> bool:
+    """True once a day while the ideas are from an earlier day: the caller should queue new ones.
+    Marks the attempt, so opening Home again costs nothing."""
+    now = now or datetime.now(UTC)
+    day = now.date().isoformat()
+    current = creator.next_reels or {}
+    if (current.get("seen_at") or "")[:10] == day or current.get("tried_day") == day:
+        return False
+    creator.next_reels = {"ideas": [], "learned": [], **current, "tried_day": day}
+    return True

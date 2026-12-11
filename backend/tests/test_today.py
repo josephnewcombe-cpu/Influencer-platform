@@ -258,6 +258,7 @@ def test_each_opening_carries_its_own_evidence_and_turned_down_lines_never_retur
         "line": gone,
         "reason": "I'd never say it like that",
         "day": creator.today_feedback[-1]["day"],
+        "liked": False,
     }
 
     # Her reason reaches every later pick, and the line she turned down can't come back.

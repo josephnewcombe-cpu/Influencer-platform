@@ -29,11 +29,11 @@ PROMPT_VERSIONS = {
     "audience_expand": "audience-v2",
     "more_options": "options-v1",
     "creative_audit": "creative-v1",
-    "next_reels": "next-v1",
+    "next_reels": "next-v2",
     "group_topics": "topics-v2",
     "voice_profile": "voice-v1",
     "content_plan": "plan-v2",
-    "today": "today-v3",
+    "today": "today-v4",
 }
 
 
@@ -97,12 +97,30 @@ class ModelClient(Protocol):
         goal: str,
         n: int,
         already: list[str] = (),
+        rejected: list[dict] = (),
+        liked: list[dict] = (),
     ) -> ModelResult: ...
     def expand_audience(self, *, viewer: str, feeling: str, captions: list[str] | None = None) -> ModelResult: ...
     def today_pick(
-        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
+        self,
+        *,
+        clips,
+        evidence,
+        avoid,
+        voice,
+        examples,
+        usual_length,
+        viewer,
+        goal,
+        style,
+        n,
+        hooks=None,
+        rejected=(),
+        liked=(),
     ) -> ModelResult: ...
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()) -> ModelResult: ...
+    def today_opening(
+        self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=(), liked=()
+    ) -> ModelResult: ...
 
 
 def input_fingerprint(purpose: str, *parts) -> str:
@@ -334,7 +352,7 @@ class FakeModelClient:
             groups.setdefault(t.lower(), []).append(i)
         return self._r([{"label": k.capitalize(), "indexes": v} for k, v in list(groups.items())[:n]])
 
-    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=()):
+    def next_reels(self, *, evidence, avoid, viewer, page, goal, n, already=(), rejected=(), liked=()):
         return self._r(
             [
                 {
@@ -347,7 +365,7 @@ class FakeModelClient:
             ]
         )
 
-    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=()):
+    def today_opening(self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=(), liked=()):
         why = rejected[-1]["reason"] if rejected else ""
         return self._r(
             [
@@ -357,7 +375,21 @@ class FakeModelClient:
         )
 
     def today_pick(
-        self, *, clips, evidence, avoid, voice, examples, usual_length, viewer, goal, style, n, hooks=None, rejected=()
+        self,
+        *,
+        clips,
+        evidence,
+        avoid,
+        voice,
+        examples,
+        usual_length,
+        viewer,
+        goal,
+        style,
+        n,
+        hooks=None,
+        rejected=(),
+        liked=(),
     ):
         about = (clips[0].get("about") or "this clip")[:40]
         return self._r(

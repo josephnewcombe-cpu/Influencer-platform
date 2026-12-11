@@ -425,30 +425,58 @@ def lead_first(details: list[dict], lead: str | None) -> list[dict]:
 
 # ---- what she turned down ----
 
-FEEDBACK_KEEP = 60
+FEEDBACK_KEEP = 120
 FEEDBACK_IN_PROMPT = 12
-WHAT = ("opening", "clip", "caption", "pick")
+WHAT = ("opening", "clip", "caption", "pick", "idea")
 
 
-def record_feedback(creator: Creator, what: str, line: str, reason: str, now: datetime | None = None) -> dict:
-    """Remember something she turned down and why, in her own words."""
+def record_feedback(
+    creator: Creator,
+    what: str,
+    line: str,
+    reason: str,
+    now: datetime | None = None,
+    *,
+    liked: bool = False,
+    card: str | None = None,
+    traits: dict | None = None,
+) -> dict:
+    """Remember something she turned down (or, with liked, chose to make), and why in her own words.
+
+    Both sides teach her taste: what she passes on becomes a rule to avoid, what she keeps a
+    direction to lean towards."""
     now = now or datetime.now(UTC)
     item = {
         "what": what if what in WHAT else "pick",
         "line": " ".join(line.split())[:300],
-        "reason": " ".join(reason.split())[:300],
+        "reason": " ".join((reason or "").split())[:300],
         "day": now.date().isoformat(),
+        "liked": bool(liked),
     }
+    if card:
+        item["card"] = card
+    if traits:
+        item["traits"] = {k: v for k, v in traits.items() if v}
     creator.today_feedback = ([*(creator.today_feedback or []), item])[-FEEDBACK_KEEP:]
     return item
 
 
 def feedback_for_prompt(creator: Creator) -> list[dict]:
+    """What she turned down, most recent last."""
     return [
         {"what": f["what"], "line": f["line"], "reason": f["reason"]}
-        for f in (creator.today_feedback or [])[-FEEDBACK_IN_PROMPT:]
-        if f.get("reason") or f.get("line")
-    ]
+        for f in (creator.today_feedback or [])
+        if not f.get("liked") and (f.get("reason") or f.get("line"))
+    ][-FEEDBACK_IN_PROMPT:]
+
+
+def likes_for_prompt(creator: Creator) -> list[dict]:
+    """What she chose to make, most recent last."""
+    return [
+        {"what": f["what"], "line": f["line"], "traits": f.get("traits") or {}}
+        for f in (creator.today_feedback or [])
+        if f.get("liked") and f.get("line")
+    ][-FEEDBACK_IN_PROMPT:]
 
 
 def replace_opening(
@@ -476,6 +504,7 @@ def replace_opening(
         voice=(creator.working or {}).get("voice") or {},
         keep=[c for c in current if c != line],
         rejected=feedback_for_prompt(creator),
+        liked=likes_for_prompt(creator),
         n=3,
     )
     taken = {_plain(h) for h in used + current} | {
@@ -550,6 +579,7 @@ def pick(session: Session, creator: Creator, model: ModelClient, now: datetime |
         evidence=[{"kind": e["kind"], "line": e["line"], "detail": e["detail"]} for e in evidence],
         avoid=weak + recent_lines,
         rejected=feedback_for_prompt(creator),
+        liked=likes_for_prompt(creator),
         voice=(creator.working or {}).get("voice") or {},
         examples=examples,
         usual_length=usual_length,

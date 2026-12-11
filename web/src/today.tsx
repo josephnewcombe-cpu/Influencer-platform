@@ -183,7 +183,7 @@ export function Evidence({ reasons }: { reasons: Today['reasons'] }) {
   )
 }
 
-const NOT_FOR_ME = ['Not true for me', 'Not how I talk', 'Wrong subject', 'Too clickbaity', 'Done this before']
+export const NOT_FOR_ME = ['Not true for me', 'Not how I talk', 'Wrong subject', 'Too clickbaity', 'Done this before']
 
 // Saying why something doesn't fit. Her words are kept and every later suggestion is told to avoid the same miss.
 function TurnDown({ label, busyLabel, onSend, dark = false }: { label: string; busyLabel: string; onSend: (reason: string) => Promise<unknown>; dark?: boolean }) {

@@ -258,17 +258,34 @@ def _connected_creators() -> set[str]:
 def daily_today(timestamp: int) -> int:
     """Every morning: a fresh "try this today" for every connected creator who has none for today."""
     from app.models import Creator
-    from app.services import today
+    from app.services import nextup, today
 
-    due = []
+    due, ideas = [], []
     with unit_of_work() as s:
         for creator_id in _connected_creators():
             creator = s.get(Creator, uuid.UUID(creator_id))
             if creator and today.claim_refresh(creator):
                 due.append(creator_id)
+            if creator and nextup.claim_fresh(creator):
+                ideas.append(creator_id)
     for creator_id in due:
         today_pick.defer(creator_id=creator_id)
+    for creator_id in ideas:
+        deck_ideas.defer(creator_id=creator_id)
     return len(due)
+
+
+@app.task(queue="analyse")
+def deck_ideas(creator_id: str) -> int:
+    """Fresh ideas for the morning deck: the ideas step alone, without re-reading what is working."""
+    from app.models import Creator
+    from app.services import nextup
+
+    _, _, model, _ = _deps()
+    with unit_of_work() as s:
+        creator = s.get(Creator, uuid.UUID(creator_id))
+        out = nextup.suggest(s, creator, model) if creator else None
+    return len(out["ideas"]) if out else 0
 
 
 @app.task(queue="analyse")
