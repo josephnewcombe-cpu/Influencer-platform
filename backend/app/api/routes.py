@@ -218,7 +218,7 @@ def me(creator: Creator = Depends(current_creator), session: Session = Depends(g
         "instagram": None
         if acct is None
         else {
-            **_row(acct, "username", "followers_count", "followers_read_at", "trial_eligible"),
+            **_row(acct, "username", "followers_count", "followers_read_at", "blocked_at", "trial_eligible"),
             "trial_min_followers": get_settings().trial_min_followers,
         },
     }

@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.integrations.crypto import TokenCipher
 from app.integrations.instagram import InstagramClient, InstagramError
-from app.integrations.instagram.client import RateLimited, TokenExpired
+from app.integrations.instagram.client import ApiAccessBlocked, RateLimited, TokenExpired
 from app.models import IgAccount, PlannedPost, Post
 from app.services import notify
-from app.services.accounts import raise_alert, token_for
+from app.services.accounts import note_blocked, raise_alert, token_for
 
 MAX_ATTEMPTS = 3
 MAX_POLLS = 60
@@ -106,6 +106,9 @@ def publish(
         media_id = ig.publish(token, acct.ig_user_id, container)
     except TokenExpired:
         _fail(session, planned, "Your Instagram connection has expired. Connect again, then reschedule.", "token")
+        return None
+    except ApiAccessBlocked as exc:
+        planned.scheduled_for, planned.attempts = note_blocked(session, acct, exc, now), planned.attempts - 1
         return None
     except RateLimited:
         planned.scheduled_for, planned.attempts = now + timedelta(minutes=30), planned.attempts - 1

@@ -231,6 +231,11 @@ class IgAccount(Base):
     meta_user_id: Mapped[str | None] = mapped_column(String(64), index=True)
     followers_count: Mapped[int | None] = mapped_column(Integer)
     followers_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Meta answered "API access blocked": no calls until blocked_until, then one hourly probe.
+    # block holds Meta's code and subcode, the message and how many times in a row it has refused.
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    block: Mapped[dict | None] = mapped_column(JSONType)
     token_ciphertext: Mapped[bytes | None] = mapped_column()
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     trial_eligible: Mapped[TrialEligibility] = mapped_column(_enum(TrialEligibility), default=TrialEligibility.UNKNOWN)
