@@ -12,6 +12,7 @@ from app.integrations.instagram.client import (
     AccountInfo,
     ContainerStatus,
     InsightValues,
+    InstagramError,
     MediaItem,
     PublishingQuota,
     TokenExpired,
@@ -150,6 +151,12 @@ class FakeInstagramClient:
             total_watch_time_ms=reach * 5000,
             skip_rate=r.random() * 0.6,
         )
+
+    def followers(self, token, ig_user_id):
+        a = self._acct(token)
+        if a.ig_user_id != ig_user_id:
+            raise InstagramError("token does not reach this account")
+        return a.followers_count
 
     def follower_gains(self, token, ig_user_id, days=30):
         self._acct(token)

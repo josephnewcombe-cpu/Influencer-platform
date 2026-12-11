@@ -104,11 +104,16 @@ def ingest_account(account_id: str) -> int:
 
     ig, cipher, model, _ = _deps()
     from app.services import setup
+    from app.services.accounts import refresh_followers as read_followers
 
     try:
+        # Followers first, in their own transaction, so a reel that fails to read further on can
+        # never undo them.
+        with unit_of_work() as s:
+            read_followers(s, s.get(IgAccount, uuid.UUID(account_id)), ig, cipher)
         with unit_of_work() as s:
             acct = s.get(IgAccount, uuid.UUID(account_id))
-            new = ingest_back_catalogue(s, acct, ig, cipher, model)
+            new = ingest_back_catalogue(s, acct, ig, cipher, model, followers=False)
             creator_id = str(acct.creator_id)
             if (acct.setup or {}).get("more"):
                 setup.mark(acct, failed_at=None)
@@ -156,6 +161,33 @@ def refresh_accounts(timestamp: int) -> int:
     for account_id in ids:
         ingest_account.defer(account_id=account_id)
     return len(ids)
+
+
+@app.periodic(cron="40 * * * *")
+@app.task(queue="collect", queueing_lock="refresh_followers")
+def refresh_followers(timestamp: int) -> int:
+    """Every hour: read each connected account's follower total, so the app shows what Instagram
+    shows. One call per account; the fuller read (daily gains, audience) comes with refresh_accounts."""
+    from sqlalchemy import select
+
+    from app.models import IgAccount
+    from app.services.accounts import refresh_follower_total
+
+    ig, cipher, _, _ = _deps()
+    with unit_of_work() as s:
+        ids = list(
+            s.scalars(
+                select(IgAccount.id).where(IgAccount.disconnected_at.is_(None), IgAccount.token_ciphertext.is_not(None))
+            )
+        )
+    done = 0
+    for account_id in ids:
+        try:
+            with unit_of_work() as s:
+                done += refresh_follower_total(s, s.get(IgAccount, account_id), ig, cipher)
+        except Exception:
+            log.exception("could not refresh followers for %s", account_id)
+    return done
 
 
 @app.task(queue="analyse")

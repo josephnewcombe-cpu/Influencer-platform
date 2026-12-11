@@ -25,23 +25,31 @@ LATE_AFTER = timedelta(hours=6)
 
 
 def due_snapshots(session: Session, now: datetime) -> list[tuple[Post, SnapshotAge]]:
+    """Test reels, and the creator's own reels too: without this a reel of hers is read once, when
+    the refresh first finds it (often an hour or two old), and its numbers never move again."""
     out = []
     # Accounts that have been disconnected cannot be read, so their reels wait until they reconnect.
     posts = session.scalars(
         select(Post)
         .join(IgAccount, Post.ig_account_id == IgAccount.id)
         .where(
-            Post.variant_id.is_not(None),
             Post.published_at >= now - timedelta(days=8),
             IgAccount.disconnected_at.is_(None),
             IgAccount.token_ciphertext.is_not(None),
         )
     )
     for post in posts:
-        have = {s.age for s in session.scalars(select(MetricSnapshot).where(MetricSnapshot.post_id == post.id))}
+        snaps = list(session.scalars(select(MetricSnapshot).where(MetricSnapshot.post_id == post.id)))
+        have = {s.age for s in snaps}
+        # Her own reels are known from their first reading. One found already older than an age
+        # is not read for that age: the number would be mislabelled.
+        first_seen = min((s.taken_at for s in snaps), default=None)
         for age, delta in AGES.items():
-            if age not in have and post.published_at + delta <= now:
-                out.append((post, age))
+            if age in have or post.published_at + delta > now:
+                continue
+            if post.variant_id is None and (first_seen is None or first_seen >= post.published_at + delta):
+                continue
+            out.append((post, age))
     return out
 
 

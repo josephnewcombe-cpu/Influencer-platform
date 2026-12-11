@@ -230,6 +230,7 @@ class IgAccount(Base):
     # Meta's app-scoped user id: what its data-deletion and deauthorise callbacks identify people by.
     meta_user_id: Mapped[str | None] = mapped_column(String(64), index=True)
     followers_count: Mapped[int | None] = mapped_column(Integer)
+    followers_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     token_ciphertext: Mapped[bytes | None] = mapped_column()
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     trial_eligible: Mapped[TrialEligibility] = mapped_column(_enum(TrialEligibility), default=TrialEligibility.UNKNOWN)
