@@ -69,7 +69,7 @@ const gaps = (text: string) => text.match(/\[[^\]]*\]/g) ?? []
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
 
 // A phone-shaped frame showing the clip with the opening drawn on it the way the render will.
-export function ClipPreview({ clip, text, style, size = 'md' }: { clip: Pick<TodayClip, 'thumbnail_url' | 'shows'>; text?: string; style?: Style; size?: 'sm' | 'md' | 'lg' }) {
+export function ClipPreview({ clip, text, style, size = 'md', textClass }: { clip: Pick<TodayClip, 'thumbnail_url' | 'shows'>; text?: string; style?: Style; size?: 'sm' | 'md' | 'lg'; textClass?: string }) {
   const [broken, setBroken] = useState(false)
   return (
     <div className={`clip-frame is-${size}`}>
@@ -82,7 +82,7 @@ export function ClipPreview({ clip, text, style, size = 'md' }: { clip: Pick<Tod
       )}
       {text && (
         <div className="clip-words">
-          <span className={`clip-text is-${style ?? 'classic'}`}>{text}</span>
+          <span className={`clip-text is-${style ?? 'classic'} ${textClass ?? ''}`}>{text}</span>
         </div>
       )}
     </div>
@@ -649,7 +649,7 @@ export function TodayPage() {
   )
 }
 
-function FlowShell({ title, back = '/', onBack, children }: { title: ReactNode; back?: string; onBack?: () => void; children: ReactNode }) {
+export function FlowShell({ title, back = '/', onBack, kicker = 'Try this today', children }: { title: ReactNode; back?: string; onBack?: () => void; kicker?: string; children: ReactNode }) {
   const arrow = (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <line x1="19" y1="12" x2="5" y2="12" />
@@ -672,7 +672,7 @@ function FlowShell({ title, back = '/', onBack, children }: { title: ReactNode; 
         )}
       </header>
       <div className="screen-header">
-        <span className="today-kicker">Try this today</span>
+        <span className="today-kicker">{kicker}</span>
         <h1 className="screen-title">{title}</h1>
       </div>
       {children}

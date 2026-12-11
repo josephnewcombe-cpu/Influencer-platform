@@ -21,7 +21,7 @@ from app.models import ModelCall
 PROMPT_VERSIONS = {
     "brief": "brief-v2",
     "copy": "copy-v1",
-    "tag": f"tag-v2-vocab{VOCABULARY_VERSION}",
+    "tag": f"tag-v3-vocab{VOCABULARY_VERSION}",
     "comment_groups": "comments-v2",
     "comment_themes": "themes-v2",
     "remix_hooks": "remix-v1",
@@ -34,6 +34,7 @@ PROMPT_VERSIONS = {
     "voice_profile": "voice-v1",
     "content_plan": "plan-v2",
     "today": "today-v4",
+    "question": "question-v1",
 }
 
 
@@ -121,6 +122,7 @@ class ModelClient(Protocol):
     def today_opening(
         self, *, clip, evidence, hooks, voice, keep, rejected, n, examples=(), liked=()
     ) -> ModelResult: ...
+    def read_question(self, *, question: str, traits: list[dict], measures: list[dict]) -> ModelResult: ...
 
 
 def input_fingerprint(purpose: str, *parts) -> str:
@@ -419,6 +421,47 @@ class FakeModelClient:
                 "caption": f"{about}. [what happened next] Tell me if this is you.",
             }
         )
+
+    # Words that point at each trait and side, for the stand-in's reading of a question.
+    _TRAIT_WORDS = (
+        ("text_font", ("font", "typeface", "lettering")),
+        ("text_background", ("background", " bg", "box", "label", "highlight")),
+        ("text_position", ("position", "top of", "bottom of", "middle of")),
+        ("hook_type", ("hook", "opening", "first line", "question")),
+        ("call_to_action", ("call to action", "cta", "ask people", "ending")),
+        ("sound", ("music", "sound", "song", "audio")),
+        ("format", ("talking", "voiceover", "voice over", "to camera")),
+        ("length", ("long", "short", "length", "seconds")),
+    )
+    _SIDE_WORDS = {
+        "text_background": (
+            ("white_box", ("white",)),
+            ("dark_box", ("dark", "black")),
+            ("colour_box", ("colour", "color", "coloured", "colored")),
+            ("no_box", ("without", "no bg", "no background", "no box", "plain text", "none")),
+        ),
+        "text_font": (
+            ("bold", ("bold", "strong", "heavy")),
+            ("serif", ("serif",)),
+            ("typewriter", ("typewriter",)),
+            ("handwritten", ("handwritten", "script", "handwriting")),
+            ("plain", ("plain", "clean", "simple")),
+        ),
+    }
+
+    def read_question(self, *, question, traits, measures):
+        q = " " + question.lower()
+        known = {t["key"]: t for t in traits}
+        trait = next((k for k, words in self._TRAIT_WORDS if k in known and any(w in q for w in words)), "none")
+        sides = [v for v, words in self._SIDE_WORDS.get(trait, ()) if any(w in q for w in words)]
+        measure = "usual"
+        for key, words in (("follows", ("follow",)), ("views", ("view", "reach")), ("shares", ("share",)),
+                           ("saves", ("save",)), ("watch", ("watch",))):  # fmt: skip
+            if any(w in q for w in words):
+                measure = key
+                break
+        name = known[trait]["name"] if trait in known else ""
+        return self._r({"trait": trait, "sides": sides, "measure": measure, "restated": f"Which {name} works best?"})
 
     def word_verdict(self, *, evidence):
         return self._r(f"{evidence.get('reason', '')} {evidence.get('next_step', '')}".strip())

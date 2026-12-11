@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain import looks
 from app.domain.tags import VOCABULARY_VERSION
 from app.integrations.model_client import ModelClient, logged_call
 from app.models import IgAccount, Post, TagSet, Variant
@@ -78,6 +79,7 @@ def tag_post(session: Session, post: Post, model: ModelClient, source: str | Non
             from app.services import similar
 
             similar.stamp(post, path)
+    tags = with_known_text(session, post, tags, watched=bool(path))
     ts = session.scalar(select(TagSet).where(TagSet.post_id == post.id))
     if ts is None:
         ts = TagSet(post_id=post.id, variant_id=post.variant_id)
@@ -88,6 +90,33 @@ def tag_post(session: Session, post: Post, model: ModelClient, source: str | Non
     ts.model_call_id = call.id
     session.flush()
     return ts
+
+
+TEXT_KEYS = ("text_background", "text_font", "text_position")
+
+
+def with_known_text(session: Session, post: Post, tags: dict, watched: bool) -> dict:
+    """Correct the on-screen text tags with what we know for certain.
+
+    A version this app made carries its exact style and font in its recipe, so those win over
+    what the model thought it saw. A reel read from its caption alone has no look we could know,
+    so its text tags are set to no_text, which every comparison skips."""
+    tags = dict(tags)
+    if post.variant_id:
+        from app.domain.recipe import Recipe
+
+        variant = session.get(Variant, post.variant_id)
+        if variant is not None:
+            recipe = Recipe.model_validate(variant.recipe)
+            if recipe.hook_text.strip():
+                tags["text_background"] = looks.STYLE_BACKGROUND.get(recipe.text_style, tags.get("text_background"))
+                tags["text_font"] = recipe.font
+                tags["text_position"] = "top"  # the app draws its words a fifth of the way down
+                return tags
+    if not watched:
+        for k in TEXT_KEYS:
+            tags[k] = "no_text"
+    return tags
 
 
 def sources_for_account(session: Session, acct: IgAccount, ig, token: str, storage, limit: int = 150) -> dict:

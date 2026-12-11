@@ -88,7 +88,7 @@ def clip_notes(p: ProbeResult) -> list[str]:
 
 
 # On-screen text styles, modelled on the looks creators pick in the Instagram app. Burned-in
-# text cannot use Instagram's own fonts, so these use Inter (bundled in the worker image).
+# text cannot use Instagram's own fonts, so these use Inter (in the worker image) or FONTS below.
 TEXT_STYLES: dict[str, str] = {
     # bold white with a dark outline, no background
     "classic": "fontcolor=white:borderw=5:bordercolor=black@0.85:shadowcolor=black@0.4:shadowx=0:shadowy=3",
@@ -98,6 +98,27 @@ TEXT_STYLES: dict[str, str] = {
     "shade": "fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=26",
 }
 DEFAULT_TEXT_STYLE = "classic"
+
+
+# Fonts a test can compare. "plain" is the system's Inter; the rest ship with the app (all under
+# the SIL Open Font License, see app/assets/fonts). Sizes are tuned so each fills about the same width.
+FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+FONTS: dict[str, dict] = {
+    "plain": {"name": "Clean", "file": None, "size": 66},
+    "bold": {"name": "Strong", "file": "BebasNeue-Regular.ttf", "size": 92},
+    "serif": {"name": "Serif", "file": "DMSerifDisplay-Regular.ttf", "size": 70},
+    "typewriter": {"name": "Typewriter", "file": "CourierPrime-Bold.ttf", "size": 60},
+    "handwritten": {"name": "Handwritten", "file": "PatrickHand-Regular.ttf", "size": 78},
+}
+DEFAULT_FONT = "plain"
+
+
+def font_for(font: str) -> tuple[str | None, int]:
+    """The font file and size for one of FONTS; the default font when it is unknown or missing."""
+    spec = FONTS.get(font) or FONTS[DEFAULT_FONT]
+    if spec["file"] and (FONTS_DIR / spec["file"]).is_file():
+        return str(FONTS_DIR / spec["file"]), spec["size"]
+    return _font_file(), FONTS[DEFAULT_FONT]["size"]
 
 
 @functools.cache
@@ -137,6 +158,7 @@ def build_command(
     input_has_audio: Sequence[bool] | None = None,
     input_durations: Sequence[float] | None = None,
     font_file: str | None = None,
+    font: str = DEFAULT_FONT,
 ) -> list[str]:
     """Concatenate inputs (scaled/padded to 9:16), burn the hook into the opening seconds."""
     if not inputs:
@@ -176,13 +198,14 @@ def build_command(
         # expansion=none stops a "%" in the hook (e.g. "100%") being read as a %{...} expression.
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as hook_file:
             hook_file.write(wrap_hook(hook_text))
-        font_file = font_file or _font_file()
-        font = f"fontfile='{font_file}':" if font_file else ""
+        named_file, size = font_for(font)
+        font_file = font_file or named_file
+        font_arg = f"fontfile='{font_file}':" if font_file else ""
         align = "text_align=center:" if _supports_text_align() else ""
         look = TEXT_STYLES.get(text_style, TEXT_STYLES[DEFAULT_TEXT_STYLE])
         # y=20% keeps the text clear of Instagram's own controls at the top of a reel.
         parts.append(
-            f"[vc]drawtext={font}{align}textfile='{hook_file.name}':expansion=none:fontsize=66:line_spacing=16:{look}:"
+            f"[vc]drawtext={font_arg}{align}textfile='{hook_file.name}':expansion=none:fontsize={size}:line_spacing=16:{look}:"
             f"x=(w-text_w)/2:y=h*0.20:enable='lt(t,{hook_seconds})'[vout]"
         )
         vlabel = "[vout]"

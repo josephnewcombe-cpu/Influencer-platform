@@ -139,11 +139,15 @@ def build_variants(
     seed: int | None = None,
     caption: str | None = None,
     text_style: str | None = None,
+    vary: dict[str, list[str]] | None = None,
 ) -> list[Variant]:
     """Pick balanced combinations, draft copy, and store a recipe per variant (rendering is a separate job).
 
     With a caption given, every variant carries it and no copy is drafted, so the opening words
-    are the only thing that differs. A text style given here is used and remembered."""
+    are the only thing that differs. A text style given here is used and remembered.
+
+    vary adds the look as a factor ({"style": [...]} or {"font": [...]}), for a test that answers
+    a creator's question about it. Every combination is built, so each look sits on every opening."""
     brief = session.get(Brief, test.brief_id)
     concept = session.get(Concept, test.concept_id)
     clips = _ready_clips(session, brief)
@@ -153,7 +157,7 @@ def build_variants(
         if not light:
             raise BuildError("Upload the clip first.")
         hooks = brief.hooks or []
-        if len(hooks) < 2:
+        if len(hooks) < (1 if vary else 2):
             raise BuildError("A light-format test needs at least two hooks.")
         factors = {"clip": [str(c.id) for c in light], "hook": hooks}
     else:
@@ -167,12 +171,17 @@ def build_variants(
         if len(brief.hooks) >= 2:
             factors["hook"] = brief.hooks
 
+    for name, levels in (vary or {}).items():
+        if name not in LOOKS or len(levels) < 2 or any(lv not in LOOKS[name] for lv in levels):
+            raise BuildError("A look test needs at least two looks we can draw.")
+        factors[name] = list(levels)
+
     grid = 1
     for levels in factors.values():
         grid *= len(levels)
     # Fewer variants each get more reach, which small accounts need; the light format starts at six.
     default = LIGHT_DEFAULT_VARIANTS if brief.format == BriefFormat.LIGHT else MAX_VARIANTS
-    target = n or min(default, grid)
+    target = grid if vary else (n or min(default, grid))
     if not n and target < MIN_VARIANTS and grid >= MIN_VARIANTS:
         target = MIN_VARIANTS
     target = min(target, grid)
@@ -193,6 +202,9 @@ def build_variants(
     if text_style in TEXT_STYLE_NAMES:
         creator.onboarding = {**(creator.onboarding or {}), "text_style": text_style}  # remembered for next time
     style = (creator.onboarding or {}).get("text_style", "classic")
+    font = (creator.onboarding or {}).get("font", "plain")
+    if font not in LOOKS["font"]:
+        font = "plain"
     if caption:
         copy = [{"hook_text": "", "caption": caption} for _ in combos]
     else:
@@ -216,7 +228,12 @@ def build_variants(
         hook = combo.get("hook") or text["hook_text"]
         if brief.format == BriefFormat.LIGHT:
             recipe = Recipe(
-                format="light", light_clip_id=combo["clip"], hook_text=hook, caption=text["caption"], text_style=style
+                format="light",
+                light_clip_id=combo["clip"],
+                hook_text=hook,
+                caption=text["caption"],
+                text_style=combo.get("style", style),
+                font=combo.get("font", font),
             )
         else:
             recipe = Recipe(
@@ -227,7 +244,8 @@ def build_variants(
                 cutaway_clip_ids=cutaways,
                 hook_text=hook,
                 caption=text["caption"],
-                text_style=style,
+                text_style=combo.get("style", style),
+                font=combo.get("font", font),
             )
         v = Variant(
             test_id=test.id, kind=VariantKind.TEST, recipe_version=RECIPE_VERSION, recipe=recipe.model_dump(mode="json")
@@ -251,12 +269,12 @@ def render_variant(session: Session, variant: Variant, storage: MediaStorage) ->
     test = session.get(Test, variant.test_id)
     creator_id = session.get(Concept, test.concept_id).creator_id
     # The key changes with the text, so a re-render is never served from a stale cache.
-    stamp = hashlib.sha256(f"{recipe.hook_text}|{recipe.text_style}".encode()).hexdigest()[:8]
+    stamp = hashlib.sha256(f"{recipe.hook_text}|{recipe.text_style}|{recipe.font}".encode()).hexdigest()[:8]
     key = f"renders/{creator_id}/{variant.test_id}/{variant.id}-{stamp}.mp4"
     previous = variant.render_path
     with tempfile.TemporaryDirectory(prefix="ctp-render-") as tmp:
         out = Path(tmp) / "out.mp4"
-        render.render(inputs, out, hook_text=recipe.hook_text, text_style=recipe.text_style)
+        render.render(inputs, out, hook_text=recipe.hook_text, text_style=recipe.text_style, font=recipe.font)
         storage.put_file(key, out)
     variant.render_path = key
     if previous and previous != key:
@@ -284,6 +302,8 @@ def approve_variant(
 
 
 TEXT_STYLE_NAMES = ("classic", "label", "shade")
+FONT_NAMES = ("plain", "bold", "serif", "typewriter", "handwritten")
+LOOKS = {"style": TEXT_STYLE_NAMES, "font": FONT_NAMES}
 
 
 def set_text_style(session: Session, test: Test, style: str) -> list[Variant]:
@@ -293,8 +313,11 @@ def set_text_style(session: Session, test: Test, style: str) -> list[Variant]:
         raise BuildError("Unknown text style.")
     if test.status != TestStatus.BUILDING:
         raise BuildError("The style can only change before the test is scheduled.")
+    variants = list(session.scalars(select(Variant).where(Variant.test_id == test.id)))
+    if len({Recipe.model_validate(v.recipe).text_style for v in variants}) > 1:
+        raise BuildError("This test compares text styles, so each version keeps its own.")
     changed = []
-    for v in session.scalars(select(Variant).where(Variant.test_id == test.id)):
+    for v in variants:
         recipe = Recipe.model_validate(v.recipe)
         if recipe.text_style != style:
             recipe.text_style = style
