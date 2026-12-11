@@ -47,8 +47,12 @@ def _today_card(t: dict) -> dict:
     }
 
 
-def _idea_card(idea: dict) -> dict:
-    thumb = next((r.get("thumbnail_url") for r in idea.get("reels") or [] if r.get("thumbnail_url")), None)
+def _idea_card(idea: dict, used: set[str]) -> dict:
+    # A picture from this idea's own evidence, and not one another card already shows.
+    thumbs = [r.get("thumbnail_url") for r in idea.get("reels") or [] if r.get("thumbnail_url")]
+    thumb = next((t for t in thumbs if t not in used), None)
+    if thumb:
+        used.add(thumb)
     return {
         "id": card_id("idea", idea["first_line"]),
         "kind": "idea",
@@ -73,7 +77,8 @@ def cards(creator: Creator) -> list[dict]:
     out = []
     if t := today.public(creator.today):
         out.append(_today_card(t))
-    out += [_idea_card(i) for i in (creator.next_reels or {}).get("ideas", []) if i.get("first_line")]
+    used = {c["thumbnail_url"] for c in out if c["thumbnail_url"]}
+    out += [_idea_card(i, used) for i in (creator.next_reels or {}).get("ideas", []) if i.get("first_line")]
     return out
 
 

@@ -76,3 +76,17 @@ def test_fresh_ideas_are_claimed_once_a_day(session, fake_ig, cipher):
     tomorrow = NOW + timedelta(days=1)
     assert nextup.claim_fresh(creator, tomorrow) and not nextup.claim_fresh(creator, tomorrow)
     assert creator.next_reels["ideas"]  # yesterday's stay on show until new ones land
+
+
+def test_no_two_cards_show_the_same_picture():
+    from app.models import Creator
+
+    reel = {"thumbnail_url": "https://cdn.example/a.jpg"}
+    other = {"thumbnail_url": "https://cdn.example/b.jpg"}
+    ideas = [
+        {"idea": "One", "first_line": "First", "reels": [reel]},
+        {"idea": "Two", "first_line": "Second", "reels": [reel, other]},
+        {"idea": "Three", "first_line": "Third", "reels": [reel]},
+    ]
+    shown = [c["thumbnail_url"] for c in deck.cards(Creator(next_reels={"ideas": ideas}))]
+    assert shown == ["https://cdn.example/a.jpg", "https://cdn.example/b.jpg", None]
